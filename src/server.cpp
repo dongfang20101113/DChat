@@ -136,7 +136,8 @@ std::mutex g_filesMutex;
 std::vector<std::shared_ptr<StoredFile>> g_files;
 unsigned long long g_fileSeq = 0;
 
-constexpr std::size_t kMaxStoredFiles = 16;                        // 最多同时保留 16 个
+// 上限放大：16 个太少，历史里几十张图就把最早的挤掉了。真正的闸门是 maxservertemp 的体积预算。
+constexpr std::size_t kMaxStoredFiles = 512;                       // 最多同时保留 512 个
 // ---- 服务器规则（/chatrule 改，只能控制台改）----
 std::mutex g_rulesMutex;
 dchat::ServerRules g_rules;
@@ -188,7 +189,11 @@ bool SaveRules() {
     out << dchat::SerializeRules(CurrentRules());
     return out.good();
 }
-constexpr int kFileTtlSeconds = 30 * 60;                           // 30 分钟后过期
+// 附件保留多久。原来只有 30 分钟 —— 历史消息里的 [[file:ID]] 过了半小时就
+// 再也取不回来：网页端点开是空白，图片永远显示不出来（2026-11-07 实测，F8/F9/F10
+// 半小时后 "stored file expired"，而聊天记录里还留着它们的 id）。
+// 磁盘占用由 maxservertemp 那道闸门兜底，这里没必要卡得这么死。
+constexpr int kFileTtlSeconds = 7 * 24 * 60 * 60;                  // 7 天后过期
 constexpr std::size_t kMaxThumbBytes = 128 * 1024;                 // 缩略图上限
 
 unsigned long long StoredBytesLocked() {
@@ -219,11 +224,14 @@ bool EnsureFilesDir(const std::string& roomId) {
 }
 
 // 删掉一个暂存文件；删不掉只记日志 —— 清理失败不该影响主流程。
+// 连同旁边那份 `.meta` 一起删：留着它会让下次启动把"文件已不存在"的条目读回来。
 void RemoveStoredFileQuiet(const std::string& path) {
     if (path.empty()) return;
     std::error_code ec;
     std::filesystem::remove(path, ec);
     if (ec) Log("failed to remove staged file " + path + "：" + ec.message());
+    std::error_code ecMeta;
+    std::filesystem::remove(path + ".meta", ecMeta);
 }
 
 // ---------------------------------------------------------------------------
@@ -313,21 +321,99 @@ bool WriteWholeFile(const std::string& path, const std::string& data) {
     return wrote == data.size();
 }
 
-// 启动时清空暂存根目录（连同各房间子目录一起）。
-// 文件本来就不跨重启（和以前"内存暂存"的行为一致：重启后旧附件不可下载），
-// 顺带把上次崩溃留下的 .part 残留一起清掉。
-void ClearFilesDir() {
-    std::error_code ec;
-    std::size_t removed = 0;
-    if (std::filesystem::exists(g_filesRoot, ec)) {
-        for (const auto& entry : std::filesystem::directory_iterator(g_filesRoot, ec)) {
-            std::error_code rm;
-            if (std::filesystem::remove_all(entry.path(), rm)) ++removed;
-        }
+// 启动时**不再清空**暂存根目录。
+//
+// 以前是整目录删除（"暂存不跨重启"）。但聊天记录里留着 `[[file:F12|图.png]]`
+// 这种引用，一重启文件全没了，网页端就永远是个空框、点开是空白
+// （2026-11-07 用户实测：重启 + 30 分钟过期，两记组合拳把历史里的图片全废了）。
+// 现在改成：附件跨重启保留，靠 `.meta` 档案把 id / 名字 / 属主 / 房间恢复回来；
+// 清理交给 TTL 和 maxservertemp 那道体积闸门。
+struct StoredMeta {
+    std::string roomId;
+    std::string owner;
+    std::string nameB64;
+    unsigned long long size = 0;
+};
+
+std::string MetaPathFor(const std::string& path) { return path + ".meta"; }
+
+/** 给一个已落盘的文件写档案（随文件一起被删）。 */
+void WriteStoredMeta(const std::string& path, const StoredMeta& meta) {
+    std::ofstream out(MetaPathFor(path), std::ios::binary | std::ios::trunc);
+    if (!out) return;
+    out << "room=" << meta.roomId << "\n"
+        << "owner=" << meta.owner << "\n"
+        << "name=" << meta.nameB64 << "\n"
+        << "size=" << meta.size << "\n";
+}
+
+bool ReadStoredMeta(const std::string& path, StoredMeta* meta) {
+    if (meta == nullptr) return false;
+    std::ifstream in(MetaPathFor(path), std::ios::binary);
+    if (!in) return false;
+    StoredMeta parsed;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const std::size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string key = line.substr(0, eq);
+        const std::string value = line.substr(eq + 1);
+        if (key == "room") parsed.roomId = value;
+        else if (key == "owner") parsed.owner = value;
+        else if (key == "name") parsed.nameB64 = value;
+        else if (key == "size") parsed.size = std::strtoull(value.c_str(), nullptr, 10);
     }
-    if (removed > 0) {
-        Log("cleared " + std::to_string(removed) + " leftover file(s) in " + g_filesRoot +
-            "（暂存不跨重启）");
+    if (parsed.roomId.empty() || parsed.nameB64.empty()) return false;
+    *meta = parsed;
+    return true;
+}
+
+/** 从文件名 `upload-N` 里取出序号 N（不是这个格式返回 0）。 */
+unsigned long long UploadSeqOf(const std::string& fileName) {
+    if (fileName.rfind("upload-", 0) != 0) return 0;
+    return std::strtoull(fileName.c_str() + 7, nullptr, 10);
+}
+
+// 扫描暂存目录，把上次留在磁盘上的附件重新登记进 g_files。
+void LoadStoredFiles() {
+    std::error_code ec;
+    if (!std::filesystem::exists(g_filesRoot, ec)) return;
+    unsigned long long maxSeq = 0;
+    std::size_t loaded = 0;
+    auto scanDir = [&](const std::filesystem::path& dir, const std::string& roomId) {
+        std::error_code iterEc;
+        for (const auto& entry : std::filesystem::directory_iterator(dir, iterEc)) {
+            if (!entry.is_regular_file()) continue;
+            const std::string name = entry.path().filename().string();
+            const unsigned long long seq = UploadSeqOf(name);
+            if (seq == 0) continue;                       // 不是 upload-N，跳过
+            StoredMeta meta;
+            if (!ReadStoredMeta(entry.path().string(), &meta)) continue;
+            std::error_code sizeEc;
+            const auto bytes = std::filesystem::file_size(entry.path(), sizeEc);
+            if (sizeEc) continue;
+            auto file = std::make_shared<StoredFile>();
+            file->id = "F" + std::to_string(seq);
+            file->owner = meta.owner;
+            file->roomId = meta.roomId.empty() ? roomId : meta.roomId;
+            file->nameB64 = meta.nameB64;
+            file->size = static_cast<unsigned long long>(bytes);
+            file->path = entry.path().string();
+            file->expires = std::chrono::steady_clock::now() + std::chrono::seconds(kFileTtlSeconds);
+            g_files.push_back(file);
+            if (seq > maxSeq) maxSeq = seq;
+            ++loaded;
+        }
+    };
+    scanDir(g_filesRoot, dchat::kHallId);
+    for (const auto& entry : std::filesystem::directory_iterator(g_filesRoot, ec)) {
+        if (!entry.is_directory()) continue;
+        scanDir(entry.path(), entry.path().filename().string());
+    }
+    g_fileSeq = maxSeq;
+    if (loaded > 0) {
+        Log("restored " + std::to_string(loaded) + " stored file(s) from " + g_filesRoot);
     }
 }
 
@@ -414,6 +500,14 @@ std::string StoreFile(const std::string& roomId, const std::string& owner,
     file->path = path;  // 内容已经在磁盘上了，这里只登记位置
     file->thumb = thumb;
     file->expires = std::chrono::steady_clock::now() + std::chrono::seconds(kFileTtlSeconds);
+    // 旁边写一份档案：重启后靠它把 id / 名字 / 属主 / 房间恢复回来
+    // （没有它，磁盘上的文件既叫不出名字，也对不上聊天记录里的 Fxx）
+    StoredMeta meta;
+    meta.roomId = roomId;
+    meta.owner = owner;
+    meta.nameB64 = nameB64;
+    meta.size = size;
+    WriteStoredMeta(path, meta);
     g_files.push_back(file);
     return file->id;
 }
@@ -4412,7 +4506,7 @@ int main(int argc, char** argv) {
     LoadUsers();
     Log("accounts file: " + g_usersPath + "（密码以加盐哈希保存，不存明文）");
     LoadRules();
-    ClearFilesDir();
+    LoadStoredFiles();
     // 管理员名单也要读回来——否则每次重启都得重新 /op 一遍，
     // 而 /op 只能在控制台做（systemd 下 stdin 是 /dev/null）。
     LoadOps();

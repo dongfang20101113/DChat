@@ -1,4 +1,4 @@
-﻿// dchat 网页版网关（dchat-webd）
+// dchat 网页版网关（dchat-webd）
 //
 // ## 为什么必须有这一层
 //
@@ -904,6 +904,7 @@ const char* kIndexHtml = R"HTML(<!doctype html>
   /* 还没取到图：给一块灰底占位（不显示文件名）；取不到就干脆不显示 */
   .inline-img.loading { width:180px; height:120px; background:#2a2a33; cursor:progress; }
   .inline-img.failed { display:none; }
+  .img-expired { display:inline-block; color:#8a8a94; font-size:12px; padding:6px 0; }
   .inline-file { display:inline-flex; align-items:center; gap:6px; background:#2a2a33;
                  border:1px solid #3a3a44; border-radius:8px; padding:5px 9px; margin:4px 0;
                  color:#cfe0ff; text-decoration:none; }
@@ -1181,6 +1182,21 @@ function wireImage(img, id) {
   }, 12000);
 }
 
+/** 取不到（过期/被清）：把占位换成一句灰字，别留一个空框给用户猜。 */
+function failImages(id, note) {
+  const list = imageWaiters.get(id);
+  if (!list || !list.length) return;
+  imageWaiters.delete(id);
+  imageRequested.delete(id);
+  for (const img of list) {
+    img.classList.remove('loading');
+    img.classList.add('failed');
+    const tip = document.createElement('span');
+    tip.className = 'img-expired';
+    tip.textContent = note || '图片已过期';
+    if (img.parentNode) img.parentNode.insertBefore(tip, img.nextSibling);
+  }
+}
 /** FILE 帧到了：把等这张图的 <img> 一次性点亮。 */
 function revealImages(id) {
   const list = imageWaiters.get(id);
@@ -1504,6 +1520,9 @@ function connect(host, user, pass, reg) {
       case 'SYS': {
         // 上传完成时，服务端只会给**上传者自己**发这条提示（附件卡片推给的是房间里
         // 其他成员），所以这次上传的附件号要在这儿认领，交回给 submit 等的 Promise。
+        // 附件过期/服务端清掉了：把等这张图的占位换成一句灰字
+        const failedGet = /附件下载失败：([A-Za-z0-9_-]+)/.exec(f[1] || '');
+        if (failedGet) failImages(failedGet[1], '图片已过期');
         if (uploadWaiters.length) {
           // 两种提示都要认：文件已上传（id=F7），可以 /get F7 下载 和
           // 📎 文件 xxx (15.7 KB) id=F7 （/get F7 下载）
