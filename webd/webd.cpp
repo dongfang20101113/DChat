@@ -1160,6 +1160,11 @@ function splitColorSegments(text, maxSpans) {
 const imageWaiters = new Map();
 /** 已经发过 /get 的附件 id（同一条消息只请求一次） */
 const imageRequested = new Set();
+/** 确定取不回来的附件 id：别再反复试，省得把会话打挂 */
+const imageFailed = new Set();
+/** 取图队列：串行，最多一条 /get 在飞 */
+const imageQueue = [];
+let imageBusy = false;
 
 /**
  * 图片预览的取图流程：
@@ -1173,21 +1178,37 @@ function wireImage(img, id) {
   const list = imageWaiters.get(id) || [];
   list.push(img);
   imageWaiters.set(id, list);
+  // ⚠️ 串行取图，一次只放一条 /get 出去。
+  // 以前是每条消息一渲染就立刻发：历史里有十几张图 = 十几条 /get 同时打过去，
+  // 会话被打到断线重连，用户看到的就是"消息发不出去"。
+  if (imageFailed.has(id)) return;
   if (!imageRequested.has(id)) {
     imageRequested.add(id);
-    send('INPUT\t/get ' + id);
+    imageQueue.push(id);
+    pumpImageQueue();
   }
   setTimeout(() => {
     if (img.classList.contains('loading')) img.classList.add('failed');
-  }, 12000);
+  }, 15000);
+}
+
+/** 串行取图：上一条 /get 发出 4 秒后才放下一条。 */
+function pumpImageQueue() {
+  if (imageBusy || !imageQueue.length) return;
+  const id = imageQueue.shift();
+  imageBusy = true;
+  send('INPUT\t/get ' + id);
+  setTimeout(() => { imageBusy = false; pumpImageQueue(); }, 4000);
 }
 
 /** 取不到（过期/被清）：把占位换成一句灰字，别留一个空框给用户猜。 */
 function failImages(id, note) {
+  imageFailed.add(id);      // 以后不再为这个附件发 /get
   const list = imageWaiters.get(id);
+  imageBusy = false;
+  pumpImageQueue();
   if (!list || !list.length) return;
   imageWaiters.delete(id);
-  imageRequested.delete(id);
   for (const img of list) {
     img.classList.remove('loading');
     img.classList.add('failed');
@@ -1200,6 +1221,8 @@ function failImages(id, note) {
 /** FILE 帧到了：把等这张图的 <img> 一次性点亮。 */
 function revealImages(id) {
   const list = imageWaiters.get(id);
+  imageBusy = false;
+  pumpImageQueue();
   if (!list || !list.length) return false;
   imageWaiters.delete(id);
   for (const img of list) {
@@ -1575,6 +1598,9 @@ function connect(host, user, pass, reg) {
       }
       case 'FILE': {
         finishFileProgress('');
+        // 这是在等预览图的附件：把图片点亮就收工，别再多插一行下载链接
+        //（以前这里无条件插链接，图片那条链路其实一直没等到"文件已就绪"的信号）
+        if (revealImages(f[1])) break;
         const d = document.createElement('div');
         d.className = 'row sys';
         const a = document.createElement('a');
@@ -1609,6 +1635,14 @@ function connect(host, user, pass, reg) {
   ws.onclose = () => {
     setState('已断开', false);
     setComposerEnabled(false); sendEl.disabled = true; pickEl.disabled = true;
+    // 断线时把"等附件号"的等待全部放掉：否则 submit() 会空等 25 秒，
+    // 用户看到的就是"按了发送什么也没发生"。
+    while (uploadWaiters.length) {
+      const waiter = uploadWaiters.shift();
+      if (waiter) waiter.fin(null);
+    }
+    imageBusy = false;
+    imageQueue.length = 0;
     // **自动重连**：只要还留着账号就退避重试（2s→4s→8s…最多 30s）。
     // 以前没有这一步，网络一抖就得手动刷新页面。
     // 注意 credentials 在登录被拒时已经被清成 null —— 那种情况不该重连。
