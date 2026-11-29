@@ -47,6 +47,7 @@
 
 #include "chat_core.h"
 #include "file_transfer.h"
+#include "crypto.h"
 #include "socket_util.h"
 
 namespace {
@@ -174,43 +175,46 @@ bool SendAll(dchat::sock::Handle handle, const void* data, std::size_t length) {
     return dchat::sock::SendAll(handle, data, length);
 }
 
-// 附件 ID → 网关本机上的落地路径。
+// 短时随机票据 → 网关本机上的落地路径。
 //
 // 浏览器下载文件是走 **HTTP**（GET /file/<id>），而下载动作发生在某个 WebSocket
 // 会话的 FileTransfers 里。两边的对象不是同一个，所以用这张表把"文件已经在哪"
 // 传出去。
 //
-// ⚠️ 这是**全局**的，不分会话：同一台网关上多人同时用、附件 id 又恰好撞上时，
-// 理论上会串。但附件 id 是服务器按全局序号分配的（F1、F2…），不会撞；
-// 真要多人隔离，得在 id 前面再加会话标识。
+// 票据只发给请求下载的会话，并同时绑定附件 ID 和过期时间。
 std::mutex g_filesMutex;
-std::map<std::string, std::string> g_downloadedFiles;
+struct DownloadGrant {
+    std::string id;
+    std::string path;
+    std::chrono::steady_clock::time_point expires;
+};
+std::map<std::string, DownloadGrant> g_downloadedFiles;
 
-void RememberDownloaded(const std::string& id, const std::string& path) {
+std::string RememberDownloaded(const std::string& id, const std::string& path) {
+    std::vector<unsigned char> random;
+    if (!dchat::RandomBytes(24, &random)) return {};
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string ticket;
+    for (unsigned char byte : random) {
+        ticket.push_back(kHex[byte >> 4]);
+        ticket.push_back(kHex[byte & 15]);
+    }
     std::lock_guard<std::mutex> lock(g_filesMutex);
-    g_downloadedFiles[id] = path;
+    const auto now = std::chrono::steady_clock::now();
+    for (auto it = g_downloadedFiles.begin(); it != g_downloadedFiles.end();) {
+        if (it->second.expires <= now) it = g_downloadedFiles.erase(it);
+        else ++it;
+    }
+    g_downloadedFiles[ticket] = {id, path, now + std::chrono::minutes(10)};
+    return ticket;
 }
 
-/** 忽略大小写比较两个字符串（附件 id 是 F1 这种，用户可能手打小写）。 */
-bool SameTextIgnoringCase(const std::string& a, const std::string& b) {
-    if (a.size() != b.size()) return false;
-    for (std::size_t i = 0; i < a.size(); ++i) {
-        const unsigned char x = static_cast<unsigned char>(a[i]);
-        const unsigned char y = static_cast<unsigned char>(b[i]);
-        if (std::toupper(x) != std::toupper(y)) return false;
-    }
-    return true;
-}
-
-std::string DownloadedPath(const std::string& id) {
+std::string DownloadedPath(const std::string& id, const std::string& ticket) {
     std::lock_guard<std::mutex> lock(g_filesMutex);
-    const auto it = g_downloadedFiles.find(id);
-    if (it != g_downloadedFiles.end()) return it->second;
-    // 精确没找到再按忽略大小写找：用户在聊天框里敲的是 `/get f1`，
-    // 而附件 id 是 F1 —— 之前这里会回 404「还没下载到网关」，看着就像没下成。
-    for (const auto& entry : g_downloadedFiles) {
-        if (SameTextIgnoringCase(entry.first, id)) return entry.second;
-    }
+    const auto it = g_downloadedFiles.find(ticket);
+    if (it != g_downloadedFiles.end() && it->second.id == id &&
+        it->second.expires > std::chrono::steady_clock::now()) return it->second.path;
+    // 未知或过期票据不能退回到按附件 ID 查找。
     return std::string();
 }
 
@@ -352,6 +356,16 @@ public:
             core_->SubmitInput(rest);
             return;
         }
+        if (command == "text") {
+            if (!core_ || !core_->LoggedIn()) { SendLine("ERROR\t还没登录"); return; }
+            if (rest.empty()) { SendLine("ERROR\tMarkdown 文件没有内容"); return; }
+            // 服务端把 MSG 中以 / 开头的正文识别为指令。文件内容必须只作为文本发送。
+            const std::string trimmed = Trim(rest);
+            const std::string safeText = (!trimmed.empty() && trimmed[0] == '/')
+                ? std::string("\xE2\x81\xA0") + rest : rest;  // 不可见 Word Joiner
+            if (!core_->SendMessage(safeText)) SendLine("ERROR\tMarkdown 消息发送失败，请检查连接");
+            return;
+        }
         if (command == "upload") {
             // 浏览器选的文件：UPLOAD \t <文件名> \t <Base64 内容>
             //
@@ -372,6 +386,12 @@ public:
             if (slash != std::string::npos) name = name.substr(slash + 1);
             if (name.empty()) name = "file";
             const std::string b64 = Trim(rest.substr(tab2 + 1));
+            const int limitMb = WebUploadLimitMb();
+            const std::size_t maxBytes = static_cast<std::size_t>(limitMb) * 1024ull * 1024ull;
+            if (b64.size() > ((maxBytes + 2) / 3) * 4) {
+                SendLine("ERROR\t文件超过网页版上传上限");
+                return;
+            }
             std::vector<unsigned char> bytes;
             if (!dchat::Base64Decode(b64, &bytes) || bytes.empty()) {
                 SendLine(std::string("ERROR\t上传内容解码失败"));
@@ -380,7 +400,6 @@ public:
             // 网页版走的是"一帧把整个文件塞进 WebSocket"，太大的文件不现实。
             // 桌面端没有这个限制（它直接读盘分块发）。
             // 上限由 chatrule 的 webuploadmb 决定，不再是写死的 8 MB。
-            const int limitMb = WebUploadLimitMb();
             if (bytes.size() > static_cast<std::size_t>(limitMb) * 1024ull * 1024ull) {
                 SendLine("ERROR\t网页版单文件上限 " + std::to_string(limitMb) +
                          " MB（由 chatrule 的 webuploadmb 控制），更大的文件请用桌面客户端");
@@ -750,8 +769,9 @@ private:
         dchat::FileTransfers& files = core_->Files();
         const std::string ready = files.LocalPathFor(id);
         if (!ready.empty()) {
-            RememberDownloaded(id, ready);
-            SendLine("FILE\t" + id + "\t" + ready);
+            const std::string ticket = RememberDownloaded(id, ready);
+            if (ticket.empty()) { SendLine("ERROR\t无法安全地提供附件下载"); return; }
+            SendLine("FILE\t" + id + "\t" + FileNameOf(ready) + "\t" + ticket);
             return;
         }
         std::string error;
@@ -769,8 +789,9 @@ private:
                 if (!self->core_) return;
                 const std::string path = self->core_->Files().LocalPathFor(id);
                 if (path.empty()) continue;
-                RememberDownloaded(id, path);
-                self->SendLine("FILE\t" + id + "\t" + path);
+                const std::string ticket = RememberDownloaded(id, path);
+                if (ticket.empty()) { self->SendLine("ERROR\t无法安全地提供附件下载"); return; }
+                self->SendLine("FILE\t" + id + "\t" + FileNameOf(path) + "\t" + ticket);
                 return;
             }
             auto self = weak.lock();
@@ -849,28 +870,50 @@ void Session::SendLine(const std::string& text) {
 const char* kIndexHtml = R"HTML(<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>dchat 网页版</title>
+<title>DChat · Beyond Conversation</title>
+<script>
+try {
+  const mode = localStorage.getItem('dchat_theme');
+  document.documentElement.dataset.theme = mode === 'light' || mode === 'dark' ? mode :
+    (matchMedia('(prefers-color-scheme:light)').matches ? 'light' : 'dark');
+  const accent = localStorage.getItem('dchat_accent');
+  if (/^#[0-9a-f]{6}$/i.test(accent || '')) document.documentElement.style.setProperty('--accent', accent);
+} catch (_) {}
+</script>
 <style>
-  :root { color-scheme: dark; }
+  :root { color-scheme:dark; --bg:#0b0d12; --surface:#11151d; --surface-secondary:#191f2a;
+          --raised:#202736; --border:#252c39; --text:#f3f5fa; --text-secondary:#9aa4b7;
+          --muted:#687386; --accent:#7775f7; --accent-hover:#8987ff; --accent-cyan:#55c5d8;
+          --success:#35b98a; --warning:#e5ad58; --danger:#e36f79; --accent-text:#101827;
+          --bubble:#191f2a; --own:#262b53; --mention:#e5ad58;
+          --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-5:20px;
+          --space-6:24px; --space-8:32px; --space-10:40px; --space-12:48px;
+          --radius-sm:8px; --radius-control:10px; --radius-card:12px;
+          --radius-panel:16px; --radius-modal:20px; --ease:cubic-bezier(.2,.8,.2,1); }
+  :root[data-theme="light"] { color-scheme:light; --bg:#f6f7fa; --surface:#fff;
+          --surface-secondary:#f0f2f6; --raised:#fff; --border:#e6e9ef;
+          --text:#171b26; --text-secondary:#737d90; --muted:#737d90; --accent:#6966e9;
+          --accent-hover:#7775f7; --accent-cyan:#167d93; --success:#147a55; --warning:#94600f;
+          --danger:#b43645; --accent-text:#fff; --bubble:#fff; --own:#ecebff; --mention:#765000; }
   * { box-sizing: border-box; }
-  body { margin:0; font:14px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
-         background:#1b1b1f; color:#e6e6e6; height:100vh; display:flex; flex-direction:column; }
-  header { padding:10px 16px; background:#232329; border-bottom:1px solid #33333a;
+  body { margin:0; font:14px/1.55 Inter,Geist,"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;
+         background:var(--bg); color:var(--text); height:100vh; display:flex; flex-direction:column; }
+  header { padding:10px 16px; background:var(--surface); border-bottom:1px solid var(--border);
            display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
-  header b { font-size:16px; }
-  #state { color:#8a8a94; font-size:12px; }
+  header b { font-size:16px; letter-spacing:.02em; }
+  #state { color:var(--muted); font-size:12px; }
   #state.on { color:#4caf7d; }
   main { flex:1; display:flex; min-height:0; position:relative; }
-  #rooms { width:220px; flex:0 0 220px; overflow-y:auto; background:#202026;
-           border-right:1px solid #33333a; padding:8px 0; }
+  #rooms { width:240px; flex:0 0 240px; overflow-y:auto; background:var(--surface);
+           border-right:1px solid var(--border); padding:8px 0; }
   .room { padding:10px 14px; cursor:pointer; border-left:3px solid transparent;
           font-size:13px; display:flex; flex-direction:column; gap:2px; }
-  .room:hover { background:#2a2a31; }
-  .room.on { background:#2a2a31; border-left-color:#2f6fed; }
-  .room .nm { color:#e6e6e6; }
-  .room .sub { color:#8a8a94; font-size:11.5px; }
+  .room:hover { background:var(--raised); }
+  .room.on { background:var(--raised); border-left-color:var(--accent); }
+  .room .nm { color:var(--text); }
+  .room .sub { color:var(--muted); font-size:11.5px; }
   #log { flex:1; overflow-y:auto; padding:12px 16px; }
-  #menu { display:none; background:none; border:0; color:#e6e6e6; font-size:20px;
+  #menu { display:none; background:none; border:0; color:var(--text); font-size:20px;
           padding:0 6px; cursor:pointer; }
   /* ---- 手机窄屏：侧栏变成抽屉，输入区固定在底部、不被键盘顶飞 ---- */
   @media (max-width: 640px) {
@@ -889,103 +932,281 @@ const char* kIndexHtml = R"HTML(<!doctype html>
   /* ---- 消息气泡：自己的靠右（蓝），别人的靠左（深色）---- */
   #log { display:flex; flex-direction:column; align-items:flex-start; }
   .row { margin:6px 0; white-space:pre-wrap; word-break:break-word; }
-  .msg { max-width:min(74%,730px); padding:7px 11px; border-radius:12px;
-         background:#1a1a20; border:1px solid #2c2c35; align-self:flex-start;
+  .msg { max-width:min(74%,730px); padding:9px 12px; border-radius:12px;
+         background:var(--bubble); border:1px solid var(--border); align-self:flex-start;
          border-top-left-radius:4px; }
-  .msg.own { align-self:flex-end; background:#1b3a63; border-color:#2f6fed;
+  .msg.own { align-self:flex-end; background:var(--own); border-color:var(--accent);
              border-top-left-radius:12px; border-top-right-radius:4px; }
   .msg.mention { border-color:#c9a227; box-shadow:0 0 0 2px rgba(201,162,39,.18); }
-  .msg .meta { font-size:11.5px; color:#8a8a94; display:flex; gap:6px; margin-bottom:2px; }
+  .msg .meta { font-size:11.5px; color:var(--muted); display:flex; gap:6px; margin-bottom:2px; }
   .msg.own .meta { justify-content:flex-end; }
   .msg .body { line-height:1.55; }
-  .at { color:#e8c14a; font-weight:600; }
+  .at { color:var(--mention); font-weight:600; }
   .inline-img { display:block; max-width:100%; max-height:320px; border-radius:8px;
                 margin:6px 0; cursor:zoom-in; }
   /* 还没取到图：给一块灰底占位（不显示文件名）；取不到就干脆不显示 */
-  .inline-img.loading { width:180px; height:120px; background:#2a2a33; cursor:progress; }
+  .inline-img.loading { width:180px; height:120px; background:var(--raised); cursor:progress; }
   .inline-img.failed { display:none; }
-  .img-expired { display:inline-block; color:#8a8a94; font-size:12px; padding:6px 0; }
-  .inline-file { display:inline-flex; align-items:center; gap:6px; background:#2a2a33;
-                 border:1px solid #3a3a44; border-radius:8px; padding:5px 9px; margin:4px 0;
-                 color:#cfe0ff; text-decoration:none; }
-  .own .inline-file { background:#24405f; border-color:#3b6ea8; }
-  body.dragging #log { outline:2px dashed #2f6fed; outline-offset:-8px; }
-  .nick { color:#7aa7ff; }
-  .time { color:#666; font-size:12px; }
-  .own .nick { color:#9ecbff; }
-  .sys { color:#8a8a94; font-size:13px; }
-  .err { color:#ff6b6b; }
-  #login { position:fixed; inset:0; background:#1b1b1f; display:flex; align-items:center;
+  .img-expired { display:inline-block; color:var(--muted); font-size:12px; padding:6px 0; }
+  .inline-file { display:inline-flex; align-items:center; gap:6px; background:var(--raised);
+                 border:1px solid var(--border); border-radius:8px; padding:5px 9px; margin:4px 0;
+                 color:var(--text); text-decoration:none; }
+  .own .inline-file { background:var(--own); border-color:var(--accent); }
+  body.dragging #log { outline:2px dashed var(--accent); outline-offset:-8px; }
+  .nick { color:var(--accent); }
+  .time { color:var(--muted); font-size:12px; }
+  .own .nick { color:var(--accent); }
+  .sys { color:var(--muted); font-size:13px; }
+  .err { color:var(--danger); }
+  #login { position:fixed; inset:0; background:var(--bg); display:flex; align-items:center;
            justify-content:center; padding:0 16px; }
-  #login form { background:#232329; padding:24px; border-radius:12px; width:320px;
+  #login form { background:var(--surface); padding:24px; border-radius:12px; width:360px;
                 max-width:100%;  /* 手机上不能超屏，否则右侧会被切掉 */
-                display:flex; flex-direction:column; gap:10px; border:1px solid #33333a; }
-  .other { text-align:center; font-size:13px; color:#8a8a94; }
-  .other a { color:#7aa7ff; }
-  input { padding:9px 11px; border-radius:8px; border:1px solid #3a3a42;
-          background:#2a2a31; color:#e6e6e6; font:inherit; }
-  button { padding:9px 14px; border-radius:8px; border:0; background:#2f6fed; color:#fff;
+                display:flex; flex-direction:column; gap:10px; border:1px solid var(--border); }
+  .other { text-align:center; font-size:13px; color:var(--muted); }
+  .other a { color:var(--accent); }
+  input, select { padding:9px 11px; border-radius:8px; border:1px solid var(--border);
+          background:var(--raised); color:var(--text); font:inherit; }
+  button { padding:9px 14px; border-radius:8px; border:0; background:var(--accent); color:var(--accent-text);
            font:inherit; cursor:pointer; }
-  button.ghost { background:#2f2f37; }
-  footer { display:flex; gap:8px; padding:10px 16px; background:#232329; border-top:1px solid #33333a; }
+  button.ghost { background:var(--raised); color:var(--text); }
+  button:disabled { opacity:.55; cursor:not-allowed; }
+  :is(button,a,input,select,.composer,.room):focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  footer { display:flex; gap:8px; padding:10px 16px; background:var(--surface); border-top:1px solid var(--border); }
   footer input { flex:1; }
   /* ---- 输入框：可编辑区域 + 内嵌附件小卡片 ---- */
   .composer { flex:1; min-height:36px; max-height:140px; overflow-y:auto; padding:8px 11px;
-              border-radius:8px; border:1px solid #3a3a42; background:#2a2a31; color:#e6e6e6;
+              border-radius:8px; border:1px solid var(--border); background:var(--raised); color:var(--text);
               outline:none; white-space:pre-wrap; word-break:break-word; line-height:1.5; }
-  .composer:empty::before { content:attr(data-placeholder); color:#7a7a85; pointer-events:none; }
+  .composer:empty::before { content:attr(data-placeholder); color:var(--muted); pointer-events:none; }
   .composer.off { opacity:.55; }
   .chip { display:inline-flex; align-items:center; gap:6px; margin:0 3px; padding:2px 8px 2px 2px;
-          border-radius:8px; background:#1f3a5f; border:1px solid #2f6fed; font-size:13px;
+          border-radius:8px; background:var(--own); border:1px solid var(--accent); font-size:13px;
           vertical-align:middle; user-select:none; max-width:240px; white-space:nowrap; }
   .chip img { width:40px; height:40px; flex:none; object-fit:cover; border-radius:6px; display:block; }
   .chip .nm { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .chip .ico { font-size:18px; padding:0 4px; }
   /* ---- 消息里的附件卡片：和客户端一样，点一下就下载 ---- */
   .filecard { display:flex; align-items:center; gap:10px; margin:6px 0; padding:8px 10px;
-              background:#2a2a33; border:1px solid #3a3a44; border-radius:10px;
-              color:#e6e6e6; text-decoration:none; max-width:320px; }
-  .own .filecard { background:#24405f; border-color:#3b6ea8; }
-  .filecard:hover { border-color:#4a6ea8; }
+              background:var(--raised); border:1px solid var(--border); border-radius:10px;
+              color:var(--text); text-decoration:none; max-width:320px; }
+  .own .filecard { background:var(--own); border-color:var(--accent); }
+  .filecard:hover { border-color:var(--accent); }
   .filecard .ico { width:34px; height:34px; flex:none; display:flex; align-items:center;
                    justify-content:center; font-size:20px; }
   .filecard .nm { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .filecard .sz { color:#8a8a94; font-size:12px; }
+  .filecard .sz { color:var(--muted); font-size:12px; }
   .msg .inline-img { max-height:260px; }
-  a { color:#7aa7ff; }
+  a { color:var(--accent); }
+  .sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px;
+             overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+  #themeMode { max-width:104px; padding:5px 7px; font-size:12px; }
+  #accentColor { width:30px; height:30px; padding:2px; cursor:pointer; }
+  .login-brand { display:flex; flex-direction:column; gap:2px; margin-bottom:6px; }
+  .login-brand strong { font-size:21px; letter-spacing:.02em; }
+  .login-brand span { font-size:12px; color:var(--muted); }
+  .login-hints { display:grid; gap:4px; padding:8px 10px; border:1px solid var(--border);
+                 border-radius:var(--radius-sm); background:var(--surface-secondary);
+                 color:var(--text-secondary); font-size:12px; line-height:1.4; text-align:left; }
+  .login-hints > div { white-space:nowrap; }
+  .login-theme { display:flex; align-items:center; gap:8px; margin-top:4px; }
+  .login-theme label { flex:1; color:var(--muted); font-size:12px; }
+  #loginThemeMode { width:auto; max-width:110px; padding:5px 7px; font-size:12px; }
+  #loginAccentColor { width:30px; height:30px; padding:2px; cursor:pointer; }
+  .icon { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.8;
+          stroke-linecap:round; stroke-linejoin:round; flex:none; }
+  header { min-height:56px; padding:var(--space-2) var(--space-5); gap:var(--space-3); }
+  header b { font-size:18px; line-height:26px; letter-spacing:-.02em; }
+  .brand-note { color:var(--text-secondary); font-size:12px; }
+  #state { color:var(--warning); padding:4px 8px; border:1px solid var(--border);
+           border-radius:var(--radius-sm); font-size:12px; }
+  #state.on { color:var(--success); }
+  #appRail { width:68px; flex:0 0 68px; background:var(--surface); border-right:1px solid var(--border);
+             display:flex; flex-direction:column; align-items:center; gap:var(--space-2); padding:var(--space-4) var(--space-2); }
+  .rail-mark { width:36px; height:36px; display:grid; place-items:center; margin-bottom:var(--space-4);
+               border-radius:var(--radius-control); color:#fff; background:var(--accent); font-weight:700; font-size:20px; }
+  button.rail-mark { border:0; padding:0; cursor:pointer; }
+  #profileMenu { position:fixed; z-index:45; top:76px; left:72px; width:min(280px,calc(100vw - 24px));
+                 padding:8px; border:1px solid var(--border); border-radius:var(--radius-panel);
+                 background:var(--raised); box-shadow:0 16px 40px #0005; }
+  #profileMenu .profile-name { padding:8px 10px 12px; border-bottom:1px solid var(--border);
+                               font-weight:600; overflow-wrap:anywhere; }
+  #profileMenu .profile-sub { display:block; color:var(--text-secondary); font-size:12px; font-weight:400; }
+  #profileMenu button { display:block; width:100%; margin-top:4px; padding:10px; text-align:left;
+                        color:var(--text); background:transparent; }
+  #profileMenu button:hover { background:var(--surface-secondary); }
+  .rail-item { width:44px; height:44px; display:flex; align-items:center; justify-content:center;
+               border:1px solid transparent; border-radius:var(--radius-control); background:transparent;
+               color:var(--text-secondary); text-decoration:none; padding:0; transition:background .14s var(--ease),color .14s var(--ease); }
+  .rail-item:hover { background:var(--surface-secondary); color:var(--text); }
+  .rail-item.active { background:var(--surface-secondary); color:var(--accent); border-color:var(--border); }
+  .rail-spacer { flex:1; }
+  #rooms { width:240px; flex:0 0 240px; background:var(--surface-secondary); }
+  .sidebar-heading { color:var(--text-secondary); font-size:12px; font-weight:600;
+                     letter-spacing:.08em; padding:var(--space-5) var(--space-4) var(--space-2); }
+  .room { margin:2px var(--space-2); padding:var(--space-3); border-left:0;
+          border-radius:var(--radius-control); min-height:52px; transition:background .14s var(--ease); }
+  .room.on { box-shadow:inset 2px 0 0 var(--accent); }
+  .conversation { min-width:0; flex:1; display:flex; flex-direction:column; background:var(--bg); }
+  .conversation #log { transition:opacity .18s var(--ease),transform .18s var(--ease); }
+  .conversation.switching #log { opacity:.35; transform:translateY(4px); }
+  .chat-head { min-height:68px; display:flex; align-items:center; justify-content:space-between;
+               gap:var(--space-4); padding:var(--space-3) var(--space-6); border-bottom:1px solid var(--border);
+               background:var(--surface); }
+  .eyebrow { color:var(--muted); font-size:11px; font-weight:600; letter-spacing:.08em; }
+  .chat-head h1 { color:var(--text); font-size:16px; line-height:24px; font-weight:600; margin:0; }
+  #contextToggle { display:flex; align-items:center; gap:var(--space-2); }
+  #log { width:100%; gap:0; padding:var(--space-6); }
+  .row { margin:var(--space-1) 0; }
+  .msg { max-width:min(78%,720px); padding:var(--space-3) var(--space-4);
+         border-radius:var(--radius-card); background:var(--bubble); }
+  .msg.own { background:var(--own); }
+  .msg .meta { align-items:center; gap:var(--space-2); margin-bottom:var(--space-1); }
+  .avatar { width:24px; height:24px; display:grid; place-items:center; flex:none;
+            border-radius:var(--radius-sm); background:var(--surface-secondary);
+            color:var(--text-secondary); font-size:12px; font-weight:600; }
+  .msg .nick { color:var(--text); font-weight:600; }
+  .msg .time { margin-left:auto; }
+  .msg.own .meta { justify-content:initial; }
+  .msg .body { font-size:14px; line-height:1.6; }
+  .md-line { min-height:1.6em; }
+  .md-gap { height:.75em; }
+  .md-heading { margin:8px 0 4px; font-weight:650; line-height:1.35; }
+  .md-heading.level-1 { font-size:1.25em; }
+  .md-heading.level-2 { font-size:1.12em; }
+  .md-heading.level-3 { font-size:1em; }
+  .md-quote { margin:4px 0; padding:2px 10px; border-left:2px solid var(--accent);
+              color:var(--text-secondary); }
+  .md-list { padding-left:16px; }
+  .md-code { white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0; padding:12px;
+             border:1px solid var(--border); border-radius:var(--radius-sm);
+             background:var(--surface-secondary); font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace; }
+  .md-inline-code { padding:1px 4px; border-radius:4px; background:var(--surface-secondary);
+                    font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace; }
+  .md-link { color:var(--accent); text-decoration:underline; text-underline-offset:2px; }
+  footer { padding:var(--space-3) var(--space-6) var(--space-4); gap:var(--space-2); }
+  footer button { min-width:40px; min-height:40px; display:grid; place-items:center; }
+  .composer { min-height:40px; padding:9px 12px; border-radius:var(--radius-control); }
+  #contextPanel { width:280px; flex:0 0 280px; background:var(--surface);
+                  border-left:1px solid var(--border); overflow-y:auto; }
+  [hidden] { display:none!important; }
+  .context-head { padding:var(--space-5) var(--space-4); display:flex; align-items:center;
+                  justify-content:space-between; border-bottom:1px solid var(--border); }
+  .context-head strong { font-size:13px; }
+  .context-head button { font-size:12px; padding:6px 10px; }
+  .member-items { padding:var(--space-4); color:var(--text-secondary); font-size:13px; }
+  .member-row { display:flex; align-items:center; gap:var(--space-2); padding:var(--space-2) 0; }
+  .member-row .member-name { color:var(--text); font-weight:500; }
+  .member-row .member-role { color:var(--muted); font-size:12px; margin-left:auto; }
+  #commandPalette { position:fixed; inset:0; z-index:60; display:flex; align-items:flex-start;
+                    justify-content:center; padding: min(18vh,140px) 16px 16px; background:rgba(8,10,16,.74); }
+  .command-sheet { width:min(520px,100%); max-height:min(580px,75vh); display:flex; flex-direction:column;
+                   background:var(--raised); border:1px solid var(--border); border-radius:var(--radius-modal);
+                   box-shadow:0 24px 64px #0006; overflow:hidden; }
+  #commandInput { border:0; border-radius:0; background:transparent; padding:16px 20px;
+                  font-size:15px; border-bottom:1px solid var(--border); outline:none; }
+  #commandResults { overflow:auto; padding:8px; }
+  .command-item { display:flex; align-items:center; gap:12px; width:100%; padding:12px;
+                  border-radius:var(--radius-control); background:transparent; color:var(--text);
+                  text-align:left; }
+  .command-item:hover,.command-item:focus-visible { background:var(--surface-secondary); }
+  .command-empty { color:var(--text-secondary); padding:20px; font-size:13px; }
+  #log:empty::before { content:"此处还没有消息。发送第一条消息开始对话。";
+                       align-self:center; margin:auto; color:var(--text-secondary); font-size:13px; }
+  #roomItems:empty::before { content:"登录后显示会话"; display:block; padding:var(--space-4);
+                            color:var(--text-secondary); font-size:12px; }
+  #login form { border-radius:var(--radius-modal); }
+  :is(button,input,select,.composer) { border-radius:var(--radius-control); }
+  @media (max-width:1100px) { #appRail { width:56px; flex-basis:56px; }
+    #rooms { width:204px; flex-basis:204px; } #contextPanel { width:240px; flex-basis:240px; } }
+  @media (max-width:800px) { #contextPanel { position:absolute; top:0; bottom:0; right:0;
+    z-index:7; width:min(300px,85vw); box-shadow:-12px 0 32px #0004; } .brand-note { display:none; } }
+  @media (max-width:640px) { #appRail { position:fixed; z-index:9; left:0; right:0; bottom:0;
+    width:100%; height:56px; flex-direction:row; justify-content:space-around;
+    padding:4px 8px env(safe-area-inset-bottom); border-right:0; border-top:1px solid var(--border); }
+    .rail-spacer { display:none; } .rail-mark { margin:0; min-width:36px; height:36px; }
+    #profileMenu { top:auto; left:12px; bottom:64px; }
+    #rooms { position:absolute; width:min(280px,82vw); flex-basis:auto; }
+    .chat-head { min-height:56px; padding:8px 12px; } #log { padding:12px; }
+    footer { margin-bottom:56px; padding:8px 10px; align-items:flex-end; }
+    footer .composer { min-width:0; min-height:40px; max-height:120px; }
+    footer .composer:empty::before { content:"发送消息…"; }
+    footer #send { min-width:60px; } .msg { max-width:90%; }
+    .login-hints > div { white-space:normal; }
+    #contextToggle span { display:none; } header { min-height:48px; padding:6px 10px; }
+  }
+  @media (prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior:auto!important; transition-duration:0s!important; animation-duration:0s!important; } }
 </style></head><body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.7-3.1A7.5 7.5 0 1 1 20 11.5Z"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20v-1a6 6 0 0 1 12 0v1H3ZM17 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 17v3h16v-3"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.9 4.9 7 7m10 10 2.1 2.1M2 12h3m14 0h3M4.9 19.1 7 17M17 7l2.1-2.1"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 2 8 3v6c0 5-3 8.5-8 11-5-2.5-8-6-8-11V5l8-3Z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24"><path d="m8 12 6-6a4 4 0 0 1 6 6l-8 8a6 6 0 0 1-8-8l8-8"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4m-4 0h8"/></symbol>
+</svg>
 <header>
-  <button id="menu" title="会话列表">☰</button>
-  <b>dchat</b><span id="state">未连接</span><span id="where"></span>
+  <button id="menu" title="会话列表" aria-label="打开会话列表" aria-expanded="false" aria-controls="rooms"><svg class="icon"><use href="#i-menu"/></svg></button>
+  <b>DChat</b><span class="brand-note">Beyond Conversation.</span><span id="state" role="status">未连接</span>
   <span style="flex:1"></span>
-  <button id="btnPanel" class="ghost" title="房间" style="padding:4px 9px;font-size:13px">＋</button>
-  <a id="adminlink" href="/admin" style="display:none;font-size:13px">管理</a>
-  <a id="rset" href="#" style="display:none;font-size:13px">房间设置</a>
-  <a id="botlink" href="#" style="display:none;font-size:13px">机器人</a>
-  <a href="/download" style="font-size:13px">下载客户端</a>
+  <label for="themeMode" class="sr-only">界面主题</label>
+  <select id="themeMode" aria-label="界面主题"><option value="system">跟随系统</option><option value="dark">深色</option><option value="light">浅色</option></select>
+  <input id="accentColor" type="color" aria-label="主题色" title="主题色">
 </header>
-<main><aside id="rooms"></aside><div id="log"></div></main>
+<main>
+  <nav id="appRail" aria-label="主要导航">
+    <button id="profileTrigger" class="rail-mark" aria-label="个人信息与设置" aria-expanded="false" aria-controls="profileMenu" title="个人信息与设置">D</button>
+    <a class="rail-item active" href="/" title="聊天" aria-label="聊天" aria-current="page"><svg class="icon"><use href="#i-chat"/></svg></a>
+    <button id="btnPanel" class="rail-item" title="房间与成员" aria-label="房间与成员"><svg class="icon"><use href="#i-grid"/></svg></button>
+    <a id="rset" class="rail-item" href="#" title="房间设置" aria-label="房间设置" style="display:none"><svg class="icon"><use href="#i-settings"/></svg></a>
+    <a id="botlink" class="rail-item" href="#" title="群机器人" aria-label="群机器人" style="display:none"><svg class="icon"><use href="#i-grid"/></svg></a>
+    <a id="adminlink" class="rail-item" href="/admin" title="服务器管理" aria-label="服务器管理" style="display:none"><svg class="icon"><use href="#i-shield"/></svg></a>
+    <span class="rail-spacer"></span>
+    <a class="rail-item" href="/download" title="下载客户端" aria-label="下载客户端"><svg class="icon"><use href="#i-download"/></svg></a>
+  </nav>
+  <aside id="rooms" aria-label="会话列表"><div class="sidebar-heading">会话</div><div id="roomItems"></div></aside>
+  <section class="conversation" aria-label="聊天">
+    <div class="chat-head"><div><span class="eyebrow">当前会话</span><h1 id="where">选择会话</h1></div><button id="contextToggle" class="ghost" aria-label="查看成员" aria-expanded="false" aria-controls="contextPanel" title="查看成员"><svg class="icon"><use href="#i-users"/></svg><span>成员</span></button></div>
+    <div id="log" role="log" aria-live="polite" aria-relevant="additions"></div>
 <footer>
   <div id="input" class="composer" contenteditable="true"
+       role="textbox" aria-label="消息输入" aria-multiline="true"
        data-placeholder="说点什么…（Enter 发送，Shift+Enter 换行；可拖入/粘贴图片和文件）"></div>
-  <button class="ghost" id="pick" disabled title="发文件（上限 __UPLOAD_MB__ MB）">📎</button>
-  <button class="ghost" id="mic" disabled title="按住说话（点一下开始，再点一下发送）">🎤</button>
+  <button class="ghost" id="pick" disabled title="发文件（上限 __UPLOAD_MB__ MB）" aria-label="添加文件"><svg class="icon"><use href="#i-clip"/></svg></button>
+  <button class="ghost" id="mdPick" disabled title="发送 Markdown 文件内容" aria-label="发送 Markdown 文件内容">.md</button>
+  <button class="ghost" id="mic" disabled title="按住说话（点一下开始，再点一下发送）" aria-label="录制语音"><svg class="icon"><use href="#i-mic"/></svg></button>
   <button id="send" disabled>发送</button>
 </footer>
+  </section>
+  <aside id="contextPanel" aria-label="当前会话成员" hidden><div class="context-head"><strong>成员</strong><button id="refreshMembers" class="ghost" title="刷新成员">刷新</button></div><div id="memberItems" class="member-items">登录后可查看当前会话成员。</div></aside>
+</main>
 <input type="file" id="file" style="display:none">
+<input type="file" id="markdownFile" accept=".md,.markdown,text/markdown" style="display:none">
+<div id="profileMenu" hidden role="menu" aria-label="个人信息与设置">
+  <div class="profile-name"><span id="profileName">未登录</span><span class="profile-sub">DChat 账号</span></div>
+  <button type="button" id="profileAccount" role="menuitem">账号与安全</button>
+  <button type="button" id="profileAppearance" role="menuitem">外观设置</button>
+  <button type="button" id="profileLogout" role="menuitem">退出登录</button>
+</div>
+<div id="commandPalette" hidden><div class="command-sheet" role="dialog" aria-modal="true" aria-label="快速操作">
+  <input id="commandInput" type="search" aria-label="搜索会话和操作" placeholder="搜索会话或操作…" autocomplete="off">
+  <div id="commandResults"></div>
+</div></div>
 <div id="login"><form id="loginForm">
-  <b style="font-size:16px">登录 dchat</b>
-  <input id="user" placeholder="昵称" autocomplete="username">
-  <input id="pass" type="password" placeholder="密码" autocomplete="current-password">
-  <!-- 服务器地址默认自动填"当前访问的域名/IP + 5555"，不用手输；换服务器时才改 -->
-  <input id="host" placeholder="服务器:端口（一般不用改）">
+  <div class="login-brand"><strong>DChat</strong><span>Beyond Conversation · 不止于聊天</span></div>
+  <input id="user" placeholder="昵称" aria-label="昵称" autocomplete="username">
+  <input id="pass" type="password" placeholder="密码" aria-label="密码" autocomplete="current-password">
+  <!-- 上游由网关启动参数配置，浏览器不能改。 -->
+  <input id="host" placeholder="服务器由网关统一配置" readonly title="服务器由网关管理员配置">
   <label style="font-size:13px;color:#8a8a94">
     <input type="checkbox" id="reg" style="width:auto"> 没有账号，注册一个新的
   </label>
-  <label style="font-size:13px;color:#8a8a94">
-    <input type="checkbox" id="remember" style="width:auto" checked> 记住账号，下次打开直接进
-  </label>
+  <div class="login-hints"><div>仅保存昵称，密码不落盘。</div><div id="transportNote" role="status"></div></div>
   <button type="submit">连接</button>
+  <div class="login-theme"><label for="loginThemeMode">外观</label><select id="loginThemeMode"><option value="system">跟随系统</option><option value="dark">深色</option><option value="light">浅色</option></select><input id="loginAccentColor" type="color" aria-label="主题色" title="主题色"></div>
   <div class="other">想装客户端？<a href="/download">下载 Windows / Android / Linux 版</a></div>
 </form></div>
 <script>
@@ -1006,7 +1227,99 @@ const logEl = document.getElementById('log');
 const stateEl = document.getElementById('state');
 const inputEl = document.getElementById('input');
 const sendEl = document.getElementById('send');
+const themeModeEl = document.getElementById('themeMode');
+const accentColorEl = document.getElementById('accentColor');
+const loginThemeModeEl = document.getElementById('loginThemeMode');
+const loginAccentColorEl = document.getElementById('loginAccentColor');
+function setAccent(color) {
+  if (!/^#[0-9a-f]{6}$/i.test(color)) return;
+  document.documentElement.style.setProperty('--accent', color);
+  const rgb = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16) / 255);
+  const luminance = rgb.map((v) => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+  document.documentElement.style.setProperty('--accent-text',
+    .2126 * luminance[0] + .7152 * luminance[1] + .0722 * luminance[2] > .179 ? '#101827' : '#fff');
+}
+function applyTheme() {
+  const mode = themeModeEl.value;
+  loginThemeModeEl.value = mode;
+  document.documentElement.dataset.theme = mode === 'system' ?
+    (matchMedia('(prefers-color-scheme:light)').matches ? 'light' : 'dark') : mode;
+  try { localStorage.setItem('dchat_theme', mode); } catch (_) {}
+  const saved = document.documentElement.style.getPropertyValue('--accent');
+  accentColorEl.value = saved || (document.documentElement.dataset.theme === 'light' ? '#6966e9' : '#7775f7');
+  loginAccentColorEl.value = accentColorEl.value;
+  if (saved) setAccent(saved);
+}
+try {
+  const saved = localStorage.getItem('dchat_theme');
+  themeModeEl.value = saved === 'light' || saved === 'dark' ? saved : 'system';
+} catch (_) {}
+applyTheme();
+themeModeEl.addEventListener('change', applyTheme);
+loginThemeModeEl.addEventListener('change', () => { themeModeEl.value = loginThemeModeEl.value; applyTheme(); });
+matchMedia('(prefers-color-scheme:light)').addEventListener('change', () => {
+  if (themeModeEl.value === 'system') applyTheme();
+});
+accentColorEl.addEventListener('input', () => {
+  setAccent(accentColorEl.value);
+  loginAccentColorEl.value = accentColorEl.value;
+  try { localStorage.setItem('dchat_accent', accentColorEl.value); } catch (_) {}
+});
+loginAccentColorEl.addEventListener('input', () => {
+  accentColorEl.value = loginAccentColorEl.value;
+  accentColorEl.dispatchEvent(new Event('input'));
+});
+if (location.protocol !== 'https:' && location.hostname !== 'localhost' &&
+    location.hostname !== '127.0.0.1') {
+  document.getElementById('transportNote').textContent =
+    'HTTP 未加密，请谨慎登录。';
+} else {
+  document.getElementById('transportNote').textContent =
+    location.protocol === 'https:' ? '连接已加密。' : '本机预览连接。';
+}
 let ws = null;
+const profileTriggerEl = document.getElementById('profileTrigger');
+const profileMenuEl = document.getElementById('profileMenu');
+function closeProfile() {
+  profileMenuEl.hidden = true;
+  profileTriggerEl.setAttribute('aria-expanded', 'false');
+}
+profileTriggerEl.addEventListener('click', () => {
+  profileMenuEl.hidden = !profileMenuEl.hidden;
+  profileTriggerEl.setAttribute('aria-expanded', profileMenuEl.hidden ? 'false' : 'true');
+  if (!profileMenuEl.hidden) document.getElementById('profileAccount').focus();
+});
+document.addEventListener('click', (e) => {
+  if (!profileMenuEl.contains(e.target) && e.target !== profileTriggerEl) closeProfile();
+});
+document.getElementById('profileAccount').addEventListener('click', () => {
+  closeProfile(); document.getElementById('btnPanel').click();
+  document.querySelector('#rpanel .tabs button[data-tab="account"]').click();
+});
+document.getElementById('profileAppearance').addEventListener('click', () => {
+  closeProfile(); document.getElementById('themeMode').focus();
+});
+document.getElementById('profileLogout').addEventListener('click', () => {
+  closeProfile(); credentials = null;
+  if (ws) ws.close();
+  location.reload();
+});
+const fileTickets = new Map();
+const pendingFileLinks = new Map();
+function fileUrl(id) {
+  const ticket = fileTickets.get(id);
+  return ticket ? '/file/' + encodeURIComponent(id) + '?ticket=' + encodeURIComponent(ticket) : '';
+}
+function prepareFileLink(a, id) {
+  a.href = '#';
+  a.addEventListener('click', (e) => {
+    if (fileTickets.has(id)) { a.href = fileUrl(id); return; }
+    e.preventDefault();
+    pendingFileLinks.set(id, a);
+    add('sys', '正在准备附件 ' + id + ' …');
+    send('INPUT\t/get ' + id);
+  });
+}
 let roomBuf = [];      // 正在收的一批会话
 let currentRoom = '';  // 网关告诉我们"当前在哪个会话"
 
@@ -1043,11 +1356,72 @@ syncRoomLink();
 /** 切到一个房间：改 URL + 更新设置入口 + 真的发 /open。 */
 function goRoom(id, push) {
   if (!id) return;
+  if (id === currentRoom) return;
   wantRoom = id;
   if (push) history.pushState({room: id}, '', '/room/' + encodeURIComponent(id));
   syncRoomLink();
+  const wanted = roomBuf.find((room) => room[1] === id);
+  if (wanted) document.getElementById('where').textContent = wanted[3] || id;
+  document.querySelectorAll('#roomItems .room').forEach((row) => {
+    const selected = row.dataset.roomId === id;
+    row.classList.toggle('on', selected);
+    row.setAttribute('aria-current', selected ? 'page' : 'false');
+  });
+  document.querySelector('.conversation').classList.add('switching');
+  clearTimeout(goRoom.timeout);
+  goRoom.timeout = setTimeout(() => document.querySelector('.conversation').classList.remove('switching'), 5000);
   send('INPUT\t/open ' + id);
+  if (!document.getElementById('contextPanel').hidden)
+    document.getElementById('memberItems').textContent = '正在加载成员…';
 }
+const commandPaletteEl = document.getElementById('commandPalette');
+const commandInputEl = document.getElementById('commandInput');
+const commandResultsEl = document.getElementById('commandResults');
+let commandReturnFocus = null;
+function closeCommands() {
+  commandPaletteEl.hidden = true;
+  if (commandReturnFocus && document.contains(commandReturnFocus)) commandReturnFocus.focus();
+}
+function renderCommands() {
+  const query = commandInputEl.value.trim().toLocaleLowerCase();
+  const actions = [
+    {label:'撰写消息', run:() => inputEl.focus()},
+    {label:'房间与成员操作', run:() => document.getElementById('btnPanel').click()},
+    {label:'查看当前会话成员', run:() => document.getElementById('contextToggle').click()},
+    {label:'下载客户端', run:() => { location.href = '/download'; }}
+  ];
+  if (wantRoom) actions.push({label:'房间设置', run:() => { location.href = document.getElementById('rset').href; }});
+  if (document.getElementById('adminlink').style.display !== 'none')
+    actions.push({label:'服务器管理', run:() => { location.href = '/admin'; }});
+  for (const room of roomBuf) {
+    if (room[1]) actions.push({label:'切换会话 · ' + (room[3] || room[1]), run:() => goRoom(room[1], true)});
+  }
+  commandResultsEl.replaceChildren();
+  let count = 0;
+  for (const action of actions) {
+    if (query && !action.label.toLocaleLowerCase().includes(query)) continue;
+    const button = document.createElement('button');
+    button.className = 'command-item'; button.type = 'button'; button.textContent = action.label;
+    button.addEventListener('click', () => { closeCommands(); action.run(); });
+    commandResultsEl.appendChild(button); count++;
+  }
+  if (!count) {
+    const empty = document.createElement('div'); empty.className = 'command-empty';
+    empty.textContent = '没有匹配的会话或操作'; commandResultsEl.appendChild(empty);
+  }
+}
+function openCommands() {
+  if (!loggedIn) return;
+  commandReturnFocus = document.activeElement;
+  commandInputEl.value = '';
+  commandPaletteEl.hidden = false;
+  renderCommands(); commandInputEl.focus();
+}
+commandInputEl.addEventListener('input', renderCommands);
+commandInputEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { const first = commandResultsEl.querySelector('button'); if (first) first.click(); }
+});
+commandPaletteEl.addEventListener('click', (e) => { if (e.target === commandPaletteEl) closeCommands(); });
 
 // 浏览器前进/后退：地址变了就跟着切房间
 window.addEventListener('popstate', () => {
@@ -1227,7 +1601,7 @@ function revealImages(id) {
   imageWaiters.delete(id);
   for (const img of list) {
     img.classList.remove('loading', 'failed');
-    img.src = '/file/' + encodeURIComponent(id) + '?t=' + Date.now();
+    img.src = fileUrl(id);
   }
   return true;
 }
@@ -1269,6 +1643,50 @@ function appendStyledText(host, text) {
   for (const seg of segments) appendTextWithAt(host, seg.text, seg.color);
 }
 
+/** 安全的 Markdown 子集：只创建 DOM 节点，不把用户文本交给 innerHTML。 */
+function appendMarkdownInline(host, text) {
+  const token = /(\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))/g;
+  let last = 0, match;
+  while ((match = token.exec(text))) {
+    if (match.index > last) appendStyledText(host, text.slice(last, match.index));
+    let node;
+    if (match[2]) { node = document.createElement('strong'); appendStyledText(node, match[2]); }
+    else if (match[3]) { node = document.createElement('em'); appendStyledText(node, match[3]); }
+    else if (match[4]) { node = document.createElement('code'); node.className = 'md-inline-code'; node.textContent = match[4]; }
+    else {
+      node = document.createElement('a'); node.className = 'md-link';
+      node.href = match[6]; node.target = '_blank'; node.rel = 'noopener noreferrer';
+      appendStyledText(node, match[5]);
+    }
+    host.appendChild(node);
+    last = token.lastIndex;
+  }
+  if (last < text.length) appendStyledText(host, text.slice(last));
+}
+function appendMarkdownText(host, text) {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  let code = null, codeLines = [];
+  for (const line of lines) {
+    if (/^\s*```/.test(line)) {
+      if (code) { code.textContent = codeLines.join('\n'); host.appendChild(code); code = null; }
+      else { code = document.createElement('pre'); code.className = 'md-code'; codeLines = []; }
+      continue;
+    }
+    if (code) { codeLines.push(line); continue; }
+    if (!line.trim()) { const gap = document.createElement('div'); gap.className = 'md-gap'; host.appendChild(gap); continue; }
+    const heading = /^(#{1,3})\s+(.+)$/.exec(line);
+    const quote = /^>\s?(.*)$/.exec(line);
+    const list = /^(\s*)([-*]|\d+\.)\s+(.+)$/.exec(line);
+    const block = document.createElement('div');
+    block.className = heading ? 'md-heading level-' + heading[1].length :
+      quote ? 'md-quote' : list ? 'md-list' : 'md-line';
+    if (list) appendStyledText(block, /^\d/.test(list[2]) ? list[2] + ' ' : '• ');
+    appendMarkdownInline(block, heading ? heading[2] : quote ? quote[1] : list ? list[3] : line);
+    host.appendChild(block);
+  }
+  if (code) { code.textContent = codeLines.join('\n'); host.appendChild(code); }
+}
+
 /** 把一条消息正文画出来：普通文字 / @高亮 / 行内图片 / 行内文件卡片。 */
 function renderRichBody(host, text) {
   host.textContent = '';
@@ -1276,7 +1694,7 @@ function renderRichBody(host, text) {
   let last = 0, m;
   FILE_MARK_RE.lastIndex = 0;
   while ((m = FILE_MARK_RE.exec(text))) {
-    if (m.index > last) appendStyledText(host, text.slice(last, m.index));
+    if (m.index > last) appendMarkdownText(host, text.slice(last, m.index));
     const id = m[1];
     let name = id;
     try { if (m[2]) name = decodeURIComponent(m[2]); } catch (e) { name = m[2] || id; }
@@ -1291,13 +1709,13 @@ function renderRichBody(host, text) {
     } else {
       const a = document.createElement('a');
       a.className = 'inline-file';
-      a.href = '/file/' + encodeURIComponent(id);
+      prepareFileLink(a, id);
       a.textContent = '📎 ' + name;
       host.appendChild(a);
     }
     last = m.index + m[0].length;
   }
-  if (last < text.length) appendStyledText(host, text.slice(last));
+  if (last < text.length) appendMarkdownText(host, text.slice(last));
 }
 
 /** 一条消息 = 气泡（头像区不画，昵称+时间在气泡里）。 */
@@ -1306,12 +1724,17 @@ function appendMessage(msg) {
   d.className = 'row msg' + (msg.own ? ' own' : '') + (msg.atMe ? ' mention' : '');
   const meta = document.createElement('div');
   meta.className = 'meta';
+  const avatar = document.createElement('span');
+  avatar.className = 'avatar';
+  avatar.textContent = (msg.nick || '?').trim().slice(0, 1).toUpperCase();
+  avatar.setAttribute('aria-hidden', 'true');
   const n = document.createElement('span');
   n.className = 'nick';
   n.textContent = msg.nick;
   const t = document.createElement('span');
   t.className = 'time';
   t.textContent = msg.time;
+  meta.appendChild(avatar);
   meta.appendChild(n);
   meta.appendChild(t);
   const body = document.createElement('div');
@@ -1380,7 +1803,7 @@ function appendFileOffer(id, isVoice, text, nick) {
   } else {
     const a = document.createElement('a');
     a.className = 'filecard';
-    a.href = '/file/' + encodeURIComponent(id);
+    prepareFileLink(a, id);
     a.target = '_blank';
     a.rel = 'noopener';
     const ico = document.createElement('div'); ico.className = 'ico'; ico.textContent = '📎';
@@ -1436,15 +1859,9 @@ function onLoginRejected(text) {
   credentials = null;
   if (credentialRejected) {
     try {
-      const saved = JSON.parse(localStorage.getItem('dchat_login') || 'null');
-      if (saved && saved.user) {
-        localStorage.setItem('dchat_login',
-                             JSON.stringify({host: saved.host, user: saved.user, pass: ''}));
-      } else {
-        localStorage.removeItem('dchat_login');
-      }
+      localStorage.removeItem('dchat_login');
     } catch (e) { /* 隐私模式忽略 */ }
-    add('err', '记住的密码已失效，请重新输入密码登录');
+    add('err', '登录信息被拒绝，请重新输入密码');
   }
   // 这条连接已经是死的（登录没通过），直接关掉并摘掉所有回调：
   // 不关的话用户重新输入密码时会开出第二条连接，旧那条的帧还会继续往同一个
@@ -1509,7 +1926,7 @@ function connect(host, user, pass, reg) {
   setState('连接中…', false);
   loggedIn = false;  // 每次连接都是一次新的登录：重连后要重新等「已登录」
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-  ws = new WebSocket(proto + location.host + '/ws?server=' + encodeURIComponent(host));
+  ws = new WebSocket(proto + location.host + '/ws');
   ws.onopen = () => {
     reconnectDelay = 2000;  // 连上了就把退避重置
     setState('已连接', true);
@@ -1528,7 +1945,10 @@ function connect(host, user, pass, reg) {
       case 'ROOM':    roomBuf.push(f); break;
       case 'ROOMS_END': renderRooms(); break;
       // 切房清屏：网关在 /open 时发这个，避免上一个房间的消息留在屏幕上
-      case 'CLEAR':   logEl.innerHTML = ''; break;
+      case 'CLEAR':
+        logEl.innerHTML = '';
+        requestAnimationFrame(() => document.querySelector('.conversation').classList.remove('switching'));
+        break;
       // 登录成功时网关已经判过 op 了：op 才会带会话号（f[2]）。
       // 把号存进 Cookie，/admin 就是靠它鉴权的 —— 没有号的人进不去。
       case 'ADMINSTATE':
@@ -1566,12 +1986,8 @@ function connect(host, user, pass, reg) {
             if (pendingNewPass) {
               // 断开重连用内存里的那份，自动登录用 localStorage 里的那份，两份都要换
               if (credentials) credentials.pass = pendingNewPass;
-              const saved = JSON.parse(localStorage.getItem('dchat_login') || 'null');
-              if (saved && saved.pass !== undefined) {
-                saved.pass = pendingNewPass;
-                localStorage.setItem('dchat_login', JSON.stringify(saved));
-                add('sys', '本机记住的密码已更新，下次自动登录用新密码');
-              }
+              localStorage.removeItem('dchat_login');
+              add('sys', '当前连接的密码已更新');
               pendingNewPass = '';
             } else {
               localStorage.removeItem('dchat_login');
@@ -1597,14 +2013,30 @@ function connect(host, user, pass, reg) {
         break;
       }
       case 'FILE': {
+        if (f[3]) {
+          fileTickets.set(f[1], f[3]);
+          const ticket = f[3];
+          setTimeout(() => {
+            if (fileTickets.get(f[1]) === ticket) fileTickets.delete(f[1]);
+          }, 9 * 60 * 1000);
+        }
+        const imageReady = revealImages(f[1]);
+        const voiceReady = window.__EXTRA_FRAME__ && window.__EXTRA_FRAME__(f);
+        const pending = pendingFileLinks.get(f[1]);
+        if (pending) {
+          pendingFileLinks.delete(f[1]);
+          pending.href = fileUrl(f[1]);
+          window.location.href = pending.href;
+          break;
+        }
         finishFileProgress('');
         // 这是在等预览图的附件：把图片点亮就收工，别再多插一行下载链接
         //（以前这里无条件插链接，图片那条链路其实一直没等到"文件已就绪"的信号）
-        if (revealImages(f[1])) break;
+        if (imageReady || voiceReady) break;
         const d = document.createElement('div');
         d.className = 'row sys';
         const a = document.createElement('a');
-        a.href = '/file/' + encodeURIComponent(f[1]);
+        a.href = fileUrl(f[1]);
         // 链接上写**原始文件名**（f[2] 是网关本机的落盘路径，取最后一段），
         // 不再显示附件 id —— 用户要看的是"这是什么文件"。
         a.textContent = '⬇ ' + (fileNameOf(f[2]) || f[1]) + '（点这里下载）';
@@ -1617,7 +2049,10 @@ function connect(host, user, pass, reg) {
         loggedIn = (f[1] === '已登录');
         if (loggedIn) {
           window.__MINE__ = f[2] || '';   // 记下自己的昵称，在线名单里要标「这是我」
+          document.getElementById('profileName').textContent = window.__MINE__;
+          profileTriggerEl.textContent = (window.__MINE__ || 'D').slice(0, 1).toUpperCase();
           setComposerEnabled(true); sendEl.disabled = false; pickEl.disabled = false;
+          document.getElementById('mdPick').disabled = false;
           const micEl = document.getElementById('mic');
           if (micEl) micEl.disabled = false;
           inputEl.focus();
@@ -1634,7 +2069,10 @@ function connect(host, user, pass, reg) {
   };
   ws.onclose = () => {
     setState('已断开', false);
+    fileTickets.clear();
+    pendingFileLinks.clear();
     setComposerEnabled(false); sendEl.disabled = true; pickEl.disabled = true;
+    document.getElementById('mdPick').disabled = true;
     // 断线时把"等附件号"的等待全部放掉：否则 submit() 会空等 25 秒，
     // 用户看到的就是"按了发送什么也没发生"。
     while (uploadWaiters.length) {
@@ -1657,68 +2095,41 @@ function connect(host, user, pass, reg) {
   ws.onerror = () => add('err', '连接出错');
 }
 
-/** 默认服务器地址：当前访问的这个域名/IP，端口固定 5555。
- *  这样不管是 IP、域名还是反代进来的地址，都不用用户手改。 */
+/** 上游地址由网关配置；此值仅用于页面提示。 */
 function defaultServer() {
-  const host = location.hostname || '127.0.0.1';
-  return host + ':5555';
+  return '本站网关';
 }
 
 document.getElementById('loginForm').addEventListener('submit', (e) => {
   e.preventDefault();
-  const host = document.getElementById('host').value.trim() || defaultServer();
+  const host = defaultServer();
   const user = document.getElementById('user').value;
   const pass = document.getElementById('pass').value;
   const reg = document.getElementById('reg').checked;
   credentials = {host: host, user: user, pass: pass, reg: false};
-  // 服务器 + 昵称**总是**记住（下次打开不用再填这两项）；
-  // 密码只在勾了「记住账号」时存 —— 页面上写明了是明文放本机浏览器。
+  // 只保留昵称；清理旧版保存的密码。
   try {
     localStorage.setItem('dchat_last', JSON.stringify({host: host, user: user}));
-    if (document.getElementById('remember').checked) {
-      localStorage.setItem('dchat_login', JSON.stringify({host, user, pass}));
-    } else {
-      localStorage.removeItem('dchat_login');
-    }
+    localStorage.removeItem('dchat_login');
   } catch (err) { /* 隐私模式下 localStorage 会抛异常，忽略即可 */ }
   add('sys', '正在连接 ' + host + ' …');
   connect(host, user, pass, reg);
 });
 
-// 打开页面时若存过账号，自动填好并直接连。
-// **密码是空的不自动连**：那是上一次"密码被拒、已清掉密码"留下的记录，
-// 拿空密码去登只会再来一次「密码错误」。
+// 打开页面时恢复昵称，但密码必须重新输入。
 (function autoLogin() {
-  let saved = null;
   let last = null;
   try {
-    saved = JSON.parse(localStorage.getItem('dchat_login') || 'null');
     last = JSON.parse(localStorage.getItem('dchat_last') || 'null');
-  } catch (e) { saved = null; last = null; }
-  // 服务器地址：上次用过的 > 当前访问的域名；两种都不用用户自己填
+    localStorage.removeItem('dchat_login');
+  } catch (e) { last = null; }
+  // 上游地址始终由网关统一配置。
   const hostInput = document.getElementById('host');
-  hostInput.value = (saved && saved.host) || (last && last.host) || defaultServer();
-  // 昵称：记住过就填好
+  hostInput.value = defaultServer();
+  // 昵称：记住过就填好。
   const userInput = document.getElementById('user');
-  if ((saved && saved.user) || (last && last.user)) {
-    userInput.value = (saved && saved.user) || (last && last.user);
-  }
-  if (!saved || !saved.user) {
-    // 没存过密码：昵称和服务器都填好了，输个密码按回车就进
-    if (userInput.value) document.getElementById('pass').focus();
-    return;
-  }
-  if (!saved.pass) {
-    document.getElementById('pass').value = '';
-    add('sys', '上次记住的密码已失效，请输入新密码登录');
-    document.getElementById('pass').focus();
-    return;
-  }
-  document.getElementById('pass').value = saved.pass || '';
-  document.getElementById('remember').checked = true;
-  credentials = {host: saved.host, user: saved.user, pass: saved.pass, reg: false};
-  add('sys', '已用记住的账号自动登录…');
-  connect(saved.host, saved.user, saved.pass, false);
+  if (last && last.user) userInput.value = last.user;
+  if (userInput.value) document.getElementById('pass').focus();
 })();
 
 /**
@@ -1794,17 +2205,32 @@ async function submit() {
   clearComposer();
 }
 const roomsEl = document.getElementById('rooms');
+const roomItemsEl = document.getElementById('roomItems');
 const whereEl = document.getElementById('where');
+const contextPanelEl = document.getElementById('contextPanel');
+const contextToggleEl = document.getElementById('contextToggle');
+contextToggleEl.addEventListener('click', () => {
+  contextPanelEl.hidden = !contextPanelEl.hidden;
+  contextToggleEl.setAttribute('aria-expanded', contextPanelEl.hidden ? 'false' : 'true');
+  if (!contextPanelEl.hidden && loggedIn) send('MEMBERS');
+});
+document.getElementById('refreshMembers').addEventListener('click', () => {
+  if (loggedIn) send('MEMBERS');
+});
 
 /** 把一批 ROOM 行画成左侧列表。点一下就切会话（等价于 /open <id>）。 */
 function renderRooms() {
-  roomsEl.innerHTML = '';
+  roomItemsEl.innerHTML = '';
   let currentName = '';
   for (const f of roomBuf) {
     // ROOM \t id \t kind \t 名字 \t 成员数 \t 最大人数 \t 我的角色
     const id = f[1], kind = f[2], name = f[3], members = f[4], max = f[5], role = f[6];
     const row = document.createElement('div');
     row.className = 'room' + (id === currentRoom ? ' on' : '');
+    row.dataset.roomId = id;
+    row.setAttribute('role', 'button');
+    row.setAttribute('tabindex', '0');
+    row.setAttribute('aria-current', id === currentRoom ? 'page' : 'false');
     const nm = document.createElement('span');
     nm.className = 'nm';
     nm.textContent = name || id;
@@ -1813,14 +2239,20 @@ function renderRooms() {
     sub.textContent = (kind === 'hall' ? '大厅' : members + '/' + max + ' 人') +
                       (role && role !== 'member' ? '　' + role : '');
     row.append(nm, sub);
-    row.addEventListener('click', () => {
+    const openRoom = () => {
       if (id !== currentRoom) goRoom(id, true);  // 让地址栏变成 /room/<id>，可收藏可分享
       document.body.classList.remove('drawer');  // 手机上选完自动收起
+      document.getElementById('menu').setAttribute('aria-expanded', 'false');
+    };
+    row.addEventListener('click', openRoom);
+    row.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRoom(); }
     });
-    roomsEl.appendChild(row);
+    roomItemsEl.appendChild(row);
     if (id === currentRoom) currentName = name || id;
   }
-  whereEl.textContent = currentName ? '　· ' + currentName : '';
+  whereEl.textContent = currentName || '选择会话';
+  if (!contextPanelEl.hidden && currentRoom === wantRoom) send('MEMBERS');
   // 列表到了：这时候 /open 才有东西可查
   tryOpenPending();
   // 从首页进来（地址里没房间）时，等网关告诉我们当前在哪个会话，
@@ -1834,6 +2266,27 @@ function renderRooms() {
 // 手机上的 ☰：展开/收起会话抽屉
 document.getElementById('menu').addEventListener('click', () => {
   document.body.classList.toggle('drawer');
+  document.getElementById('menu').setAttribute('aria-expanded', document.body.classList.contains('drawer') ? 'true' : 'false');
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !profileMenuEl.hidden) {
+    closeProfile(); profileTriggerEl.focus(); return;
+  }
+  if (e.key === 'Escape' && document.body.classList.contains('drawer')) {
+    document.body.classList.remove('drawer');
+    document.getElementById('menu').setAttribute('aria-expanded', 'false');
+    document.getElementById('menu').focus();
+  }
+  if (e.key === 'Escape' && !contextPanelEl.hidden) {
+    contextPanelEl.hidden = true;
+    contextToggleEl.setAttribute('aria-expanded', 'false');
+    contextToggleEl.focus();
+  }
+  if (e.key === 'Escape' && !commandPaletteEl.hidden) { closeCommands(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    if (commandPaletteEl.hidden) openCommands(); else closeCommands();
+  }
 });
 
 sendEl.addEventListener('click', submit);
@@ -2021,6 +2474,24 @@ fileEl.addEventListener('change', () => {
   for (const f of fileEl.files) stageFile(f);
   fileEl.value = '';
 });
+const mdPickEl = document.getElementById('mdPick');
+const markdownFileEl = document.getElementById('markdownFile');
+mdPickEl.addEventListener('click', () => markdownFileEl.click());
+markdownFileEl.addEventListener('change', async () => {
+  const file = markdownFileEl.files && markdownFileEl.files[0];
+  markdownFileEl.value = '';
+  if (!file) return;
+  if (!/\.(md|markdown)$/i.test(file.name)) { add('err', '请选择 .md 或 .markdown 文件'); return; }
+  if (file.size > 64 * 1024) { add('err', 'Markdown 文件超过 64 KB，不能作为单条消息发送'); return; }
+  if (!loggedIn || !ws || ws.readyState !== WebSocket.OPEN) { add('err', '连接断开，文件尚未发送'); return; }
+  try {
+    const content = (await file.text()).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
+    if (!content || content.includes('\0')) { add('err', 'Markdown 文件为空或包含无效字符'); return; }
+    if (!loggedIn || !ws || ws.readyState !== WebSocket.OPEN) { add('err', '连接断开，文件尚未发送'); return; }
+    send('TEXT\t' + content);
+    add('sys', '已提交 Markdown 文件「' + file.name + '」，等待服务器确认');
+  } catch (error) { add('err', '读取 Markdown 文件失败'); }
+});
 
 // ---- 拖拽：文件拖进窗口任何地方都收 ----
 let dragDepth = 0;
@@ -2062,31 +2533,31 @@ document.addEventListener('paste', (e) => {
 </script>
 <!-- ==================== 房间面板 / 语音 / 指令面板 ==================== -->
 <style>
-#rpanel{position:fixed;inset:0;background:rgba(8,8,10,.72);display:none;z-index:50;
+#rpanel{position:fixed;inset:0;background:rgba(8,10,16,.72);display:none;z-index:50;
   align-items:center;justify-content:center;padding:16px}
 #rpanel.on{display:flex}
-.sheet{background:#232329;border:1px solid #3a3a42;border-radius:14px;width:520px;
+.sheet{background:var(--raised);border:1px solid var(--border);border-radius:var(--radius-modal);width:560px;
   max-width:100%;max-height:88vh;display:flex;flex-direction:column;overflow:hidden}
-.tabs{display:flex;gap:6px;padding:10px 12px;border-bottom:1px solid #33333a;flex-wrap:wrap}
-.tabs button{padding:6px 12px;border-radius:8px;border:0;background:#2a2a31;color:#c9c9d1;
+.tabs{display:flex;gap:6px;padding:12px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.tabs button{padding:6px 12px;border-radius:var(--radius-sm);border:0;background:var(--surface-secondary);color:var(--text-secondary);
   font:inherit;font-size:13px;cursor:pointer}
-.tabs button.on{background:#2f6fed;color:#fff}
-.pbody{padding:14px 16px;overflow:auto;flex:1}
-.pbody input,.pbody select{padding:8px 10px;border-radius:8px;border:1px solid #3a3a42;
-  background:#2a2a31;color:#e6e6e6;font:inherit;width:100%;box-sizing:border-box}
-.prow{display:flex;gap:8px;align-items:center;padding:9px 0;border-bottom:1px solid #2c2c33}
+.tabs button.on{background:var(--accent);color:var(--accent-text)}
+.pbody{padding:16px;overflow:auto;flex:1}
+.pbody input,.pbody select{padding:8px 10px;border-radius:var(--radius-control);border:1px solid var(--border);
+  background:var(--surface-secondary);color:var(--text);font:inherit;width:100%;box-sizing:border-box}
+.prow{display:flex;gap:8px;align-items:center;padding:9px 0;border-bottom:1px solid var(--border)}
 .prow .g{flex:1;min-width:0}
-.prow .g b{font-size:14px}.prow .g span{display:block;color:#8a8a94;font-size:12px}
-.prow button{padding:6px 10px;border-radius:7px;border:0;background:#2f6fed;color:#fff;
+.prow .g b{font-size:14px}.prow .g span{display:block;color:var(--text-secondary);font-size:12px}
+.prow button{padding:6px 10px;border-radius:var(--radius-sm);border:0;background:var(--accent);color:var(--accent-text);
   font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
-.prow button.ghost{background:#33333c}
-.prow button.warn{background:#a33}
-.pbody .tip{color:#8a8a94;font-size:12px;padding:10px 0}
-.pbody h4{margin:14px 0 6px;font-size:13px;color:#8a8a94;font-weight:600}
+.prow button.ghost{background:var(--surface-secondary);color:var(--text)}
+.prow button.warn{background:var(--danger);color:#fff}
+.pbody .tip{color:var(--text-secondary);font-size:12px;padding:10px 0}
+.pbody h4{margin:14px 0 6px;font-size:13px;color:var(--text-secondary);font-weight:600}
 @media(max-width:640px){.sheet{max-height:92vh}.pbody{padding:12px}}
 /* 有人 @ 我：整行标黄 + 左边竖条，翻历史时一眼能看到 */
-.row.mention{background:#3a2f1c;border-left:3px solid #ffb020;padding-left:7px}
-.row.mention .nick{color:#ffcf70}
+.row.mention{border-left:3px solid var(--warning);padding-left:7px}
+.row.mention .nick{color:var(--warning)}
 </style>
 <div id="rpanel"><div class="sheet">
   <div class="tabs">
@@ -2268,10 +2739,24 @@ q('membersGo').addEventListener('click', () => send('MEMBERS'));
 function roleText(role) { return role === 'owner' ? '群主' : role === 'admin' ? '管理员' : '成员'; }
 function renderMembers(rows) {
   const box = q('memberList');
+  const context = q('memberItems');
   box.innerHTML = '';
-  if (!rows.length) { box.innerHTML = '<div class="tip">没有成员数据（先进一个群，再点刷新）。</div>'; return; }
+  context.innerHTML = '';
+  if (!rows.length) {
+    box.textContent = '没有成员数据（先进一个群，再点刷新）。';
+    context.textContent = '当前会话没有成员数据。';
+    return;
+  }
   const can = (myRole === 'owner' || myRole === 'admin');
   for (const m of rows) {
+    const sideRow = document.createElement('div'); sideRow.className = 'member-row';
+    const avatar = document.createElement('span'); avatar.className = 'avatar';
+    avatar.textContent = (m.nick || '?').slice(0, 1).toUpperCase(); avatar.setAttribute('aria-hidden', 'true');
+    const sideName = document.createElement('span'); sideName.className = 'member-name';
+    sideName.textContent = m.display || m.nick;
+    const sideRole = document.createElement('span'); sideRole.className = 'member-role';
+    sideRole.textContent = roleText(m.role);
+    sideRow.append(avatar, sideName, sideRole); context.appendChild(sideRow);
     const row = document.createElement('div'); row.className = 'prow';
     const g = document.createElement('div'); g.className = 'g';
     const b = document.createElement('b');
@@ -2440,16 +2925,15 @@ window.__EXTRA_FRAME__ = function (f) {
     case 'FILE': {
       // 网关已经把附件落到本机：语音直接放，其它给下载链接
       if (pendingPlay && f[1] === pendingPlay) {
-        const audio = new Audio('/file/' + encodeURIComponent(f[1]));
+        const audio = new Audio(fileUrl(f[1]));
         audio.controls = true;
         audio.play().catch(() => add('sys', '浏览器拦了自动播放，点播放键即可'));
         const d = document.createElement('div'); d.className = 'row sys';
         d.appendChild(audio);
         document.getElementById('log').appendChild(d);
         pendingPlay = '';
+        return true;
       }
-      // 这是在等预览图的附件：把图片点亮，不要再插一行下载链接
-      revealImages(f[1]);
       break;
     }
   }
@@ -2565,41 +3049,44 @@ const char* kRoomSettingsHtml = R"HTML(<!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>房间设置 · dchat</title>
+<title>房间设置 · DChat</title>
+<script>try{const m=localStorage.getItem('dchat_theme');document.documentElement.dataset.theme=m==='light'||m==='dark'?m:(matchMedia('(prefers-color-scheme:light)').matches?'light':'dark');const a=localStorage.getItem('dchat_accent');if(/^#[0-9a-f]{6}$/i.test(a||'')){document.documentElement.style.setProperty('--accent',a);const c=[1,3,5].map(i=>parseInt(a.slice(i,i+2),16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);document.documentElement.style.setProperty('--accent-text',.2126*c[0]+.7152*c[1]+.0722*c[2]>.179?'#101827':'#fff')}}catch(_){}</script>
 <style>
-:root{color-scheme:dark}
-body{margin:0;background:#1b1b1f;color:#e6e6e6;font:15px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
-header{display:flex;align-items:center;gap:12px;padding:10px 16px;background:#232329;border-bottom:1px solid #33333a}
+:root{color-scheme:dark;--bg:#0b0d12;--surface:#11151d;--raised:#202736;--border:#252c39;--text:#f3f5fa;--muted:#9aa4b7;--accent:#7775f7;--accent-text:#101827}
+:root[data-theme="light"]{color-scheme:light;--bg:#f6f7fa;--surface:#fff;--raised:#fff;--border:#e6e9ef;--text:#171b26;--muted:#737d90;--accent:#6966e9;--accent-text:#fff}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--surface);border-bottom:1px solid var(--border)}
 header b{font-size:15px}
-#state{color:#8a8a94;font-size:13px}
+#state{color:var(--muted);font-size:13px}
 #state.on{color:#7ddca0}
-a{color:#7aa7ff;text-decoration:none;font-size:13px}
+a{color:var(--accent);text-decoration:none;font-size:13px}
 .wrap{max-width:640px;margin:0 auto;padding:18px 16px 64px}
-.row{padding:14px 0;border-bottom:1px solid #2e2e35}
+.row{padding:14px 0;border-bottom:1px solid var(--border)}
 .nm{font-weight:600;font-size:14px}
-.hint{color:#8a8a94;font-size:12px;margin:2px 0 8px}
+.hint{color:var(--muted);font-size:12px;margin:2px 0 8px}
 input[type=text],input[type=number],input[type=password],textarea,select{box-sizing:border-box;
-  width:100%;padding:9px 11px;border-radius:8px;border:1px solid #3a3a42;background:#2a2a31;
-  color:#e6e6e6;font:inherit}
+  width:100%;padding:9px 11px;border-radius:8px;border:1px solid var(--border);background:var(--raised);
+  color:var(--text);font:inherit}
 textarea{min-height:88px;resize:vertical}
 .toggle{display:flex;align-items:center;gap:10px}
 .toggle input{width:22px;height:22px}
-button{padding:12px;width:100%;border:0;border-radius:8px;background:#2f6fed;color:#fff;
+button{padding:12px;width:100%;border:0;border-radius:8px;background:var(--accent);color:var(--accent-text);
   font:inherit;cursor:pointer;margin-top:20px}
 button:disabled{opacity:.45;cursor:default}
 .ok{background:#1d3a29;color:#7ddca0;padding:10px 14px;border-radius:8px;font-size:13px;margin-bottom:14px}
 .bad{background:#3a1d1d;color:#ff9b9b;padding:10px 14px;border-radius:8px;font-size:13px;margin-bottom:14px}
-#login{position:fixed;inset:0;background:rgba(10,10,12,.95);display:flex;align-items:center;
+#login{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;
   justify-content:center;padding:16px}
-#login form{background:#232329;border:1px solid #33333a;border-radius:12px;padding:24px;
+#login form{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:24px;
   width:320px;max-width:100%;display:flex;flex-direction:column;gap:12px}
+:is(a,button,input,select,textarea):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media(max-width:640px){.wrap{padding:14px 12px 64px}}
 </style></head><body>
 <header>
   <a id="back" href="/">← 返回聊天</a>
   <b>房间设置</b>
   <span style="flex:1"></span>
-  <span id="state">未连接</span>
+  <span id="state" role="status">未连接</span>
 </header>
 <div class="wrap">
   <div id="msg"></div>
@@ -2698,7 +3185,7 @@ function connect(host, user, pass) {
   setState('连接中…', false);
   loggedIn = false;
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-  ws = new WebSocket(proto + location.host + '/ws?server=' + encodeURIComponent(host));
+  ws = new WebSocket(proto + location.host + '/ws');
   ws.onopen = () => {
     reconnectDelay = 2000;
     setState('已连接', true);
@@ -2724,11 +3211,7 @@ function connect(host, user, pass) {
       if (!loggedIn) {
         credentials = null;
         try {
-          const saved = JSON.parse(localStorage.getItem('dchat_login') || 'null');
-          if (saved && saved.user) {
-            localStorage.setItem('dchat_login',
-                                 JSON.stringify({host: saved.host, user: saved.user, pass: ''}));
-          }
+          localStorage.removeItem('dchat_login');
         } catch (e) { /* 隐私模式忽略 */ }
         el('login').style.display = '';
         // 这条连接已经死了，摘掉回调再关：否则重新登录时会多出一条连接
@@ -2801,28 +3284,26 @@ function save() {
 el('save').addEventListener('click', save);
 el('loginForm').addEventListener('submit', (e) => {
   e.preventDefault();
-  const host = el('host').value.trim() || 'dchat.xin:5555';
+  const host = '本站网关';
   credentials = {host: host, user: el('user').value, pass: el('pass').value};
   try {
-    localStorage.setItem('dchat_login',
-      JSON.stringify({host: credentials.host, user: credentials.user, pass: credentials.pass}));
+    localStorage.setItem('dchat_last', JSON.stringify({host, user: credentials.user}));
+    localStorage.removeItem('dchat_login');
   } catch (err) { /* 隐私模式忽略 */ }
   connect(credentials.host, credentials.user, credentials.pass);
 });
 
-// 和聊天页共用同一个 localStorage 键：登过一次，两边都自动登录
+// 设置页仅复用昵称，密码每次由用户输入。
 (function autoLogin() {
-  let saved = null;
-  try { saved = JSON.parse(localStorage.getItem('dchat_login') || 'null'); } catch (e) { saved = null; }
-  if (!saved || !saved.user) {
-    if (ROOM) msg('要改「' + ROOM + '」的设置，先登录。', true);
-    return;
-  }
-  el('host').value = saved.host || 'dchat.xin:5555';
-  el('user').value = saved.user;
-  el('pass').value = saved.pass || '';
-  credentials = {host: saved.host, user: saved.user, pass: saved.pass};
-  connect(saved.host, saved.user, saved.pass);
+  let last = null;
+  try {
+    last = JSON.parse(localStorage.getItem('dchat_last') || 'null');
+    localStorage.removeItem('dchat_login');
+  } catch (e) { /* 隐私模式忽略 */ }
+  el('host').value = '本站网关';
+  el('host').readOnly = true;
+  if (last && last.user) el('user').value = last.user;
+  if (ROOM) msg('要改「' + ROOM + '」的设置，先登录。', true);
 })();
 </script>
 </body></html>
@@ -2831,27 +3312,33 @@ el('loginForm').addEventListener('submit', (e) => {
 const char* kDownloadHtml = R"HTML(<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>下载 dchat</title>
+<title>下载 · DChat</title>
+<script>try{const m=localStorage.getItem('dchat_theme');document.documentElement.dataset.theme=m==='light'||m==='dark'?m:(matchMedia('(prefers-color-scheme:light)').matches?'light':'dark');const a=localStorage.getItem('dchat_accent');if(/^#[0-9a-f]{6}$/i.test(a||'')){document.documentElement.style.setProperty('--accent',a);const c=[1,3,5].map(i=>parseInt(a.slice(i,i+2),16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);document.documentElement.style.setProperty('--accent-text',.2126*c[0]+.7152*c[1]+.0722*c[2]>.179?'#101827':'#fff')}}catch(_){}</script>
 <style>
-  :root { color-scheme: dark; }
+  :root { color-scheme:dark; --bg:#0b0d12; --surface:#11151d; --raised:#202736;
+          --border:#252c39; --text:#f3f5fa; --muted:#9aa4b7; --accent:#7775f7; --accent-text:#101827; }
+  :root[data-theme="light"] { color-scheme:light; --bg:#f6f7fa; --surface:#fff;
+          --raised:#fff; --border:#e6e9ef; --text:#171b26; --muted:#737d90; --accent:#6966e9; --accent-text:#fff; }
   body { margin:0; font:15px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
-         background:#1b1b1f; color:#e6e6e6; }
+         background:var(--bg); color:var(--text); }
   .wrap { max-width:820px; margin:0 auto; padding:40px 20px; }
   h1 { font-size:26px; margin:0 0 6px; }
-  p.sub { color:#8a8a94; margin:0 0 28px; }
-  .card { background:#232329; border:1px solid #33333a; border-radius:12px; padding:18px 20px;
+  p.sub { color:var(--muted); margin:0 0 28px; }
+  .card { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:18px 20px;
           margin-bottom:14px; }
   .card h2 { font-size:16px; margin:0 0 6px; }
-  .meta { color:#8a8a94; font-size:13px; margin-bottom:12px; }
-  a.btn { display:inline-block; padding:9px 16px; border-radius:8px; background:#2f6fed;
-          color:#fff; text-decoration:none; font-size:14px; }
-  a.btn.alt { background:#2f2f37; }
-  code { background:#2a2a31; padding:2px 6px; border-radius:5px; font-size:12.5px;
+  .meta { color:var(--muted); font-size:13px; margin-bottom:12px; }
+  a.btn { display:inline-block; padding:9px 16px; border-radius:8px; background:var(--accent);
+          color:var(--accent-text); text-decoration:none; font-size:14px; }
+  a.btn.alt { background:var(--raised); color:var(--text); }
+  code { background:var(--raised); padding:2px 6px; border-radius:5px; font-size:12.5px;
          word-break:break-all; }
-  .sum { color:#6f6f78; font-size:12px; margin-top:10px; }
-  .foot { color:#666; font-size:12px; margin-top:26px; }
+  .sum { color:var(--muted); font-size:12px; margin-top:10px; }
+  .foot { color:var(--muted); font-size:12px; margin-top:26px; }
+  .foot a { color:var(--accent); }
+  a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 </style></head><body><div class="wrap">
-<h1>dchat</h1>
+<h1>DChat</h1>
 <p class="sub">三个端任选其一，连的是同一台服务器：<code>dchat.xin:5555</code></p>
 <div id="list"></div>
 <div class="card">
@@ -2917,6 +3404,7 @@ namespace {
 
 struct Config {
     int port = 8080;
+    std::string bindHost = "0.0.0.0";
     std::string serverHost = "127.0.0.1";
     int serverPort = 5555;
     std::string dlDir = "./dchat-downloads";
@@ -3155,6 +3643,23 @@ void ServeConnection(dchat::sock::Handle handle) {
 
     // ---- WebSocket 升级 ----
     if (headers.find("upgrade: websocket") != std::string::npos) {
+        auto headerValue = [&](const std::string& name) {
+            const std::string needle = "\r\n" + name + ":";
+            const std::size_t at = headers.find(needle);
+            if (at == std::string::npos) return std::string();
+            std::size_t begin = at + needle.size();
+            while (begin < headers.size() && (headers[begin] == ' ' || headers[begin] == '\t')) ++begin;
+            const std::size_t end = headers.find("\r\n", begin);
+            return headers.substr(begin, end == std::string::npos ? std::string::npos : end - begin);
+        };
+        const std::string origin = headerValue("origin");
+        const std::string requestedHost = headerValue("host");
+        if (!origin.empty() && origin != "http://" + requestedHost &&
+            origin != "https://" + requestedHost) {
+            SendPlain(handle, 403, "WebSocket origin rejected");
+            dchat::sock::Close(handle);
+            return;
+        }
         std::string key;
         {
             const std::string needle = "sec-websocket-key:";
@@ -3180,55 +3685,9 @@ void ServeConnection(dchat::sock::Handle handle) {
                                   "Sec-WebSocket-Accept: " + accept + "\r\n\r\n";
         SendAll(handle, reply.data(), reply.size());
 
-        // ?server=host:port 允许前端指定服务器；默认用命令行给的
+        // 上游只能由网关启动参数指定，浏览器不能让公网网关连接任意内网主机。
         std::string host = g_config.serverHost;
         int port = g_config.serverPort;
-        // 浏览器是拿哪个域名访问网关的（Host 头，去掉端口）
-        std::string selfHost;
-        {
-            const std::string needle = "\r\nhost:";
-            const std::size_t at = headers.find(needle);
-            if (at != std::string::npos) {
-                std::size_t from = at + needle.size();
-                while (from < headers.size() && (headers[from] == ' ' || headers[from] == '\t')) ++from;
-                std::size_t to = headers.find("\r\n", from);
-                if (to == std::string::npos) to = headers.size();
-                selfHost = headers.substr(from, to - from);
-                const std::size_t colon = selfHost.rfind(':');
-                if (colon != std::string::npos) selfHost = selfHost.substr(0, colon);
-            }
-        }
-        const std::size_t q = path.find("server=");
-        if (q != std::string::npos) {
-            std::string value = path.substr(q + 7);
-            const std::size_t andAt = value.find('&');
-            if (andAt != std::string::npos) value = value.substr(0, andAt);
-            value = PercentDecode(value);  // 前端会把冒号编成 %3A
-            const std::size_t colon = value.rfind(':');
-            if (colon != std::string::npos) {
-                host = value.substr(0, colon);
-                const int parsed = std::atoi(value.c_str() + colon + 1);
-                if (parsed > 0 && parsed < 65536) port = parsed;
-            } else if (!value.empty()) {
-                host = value;
-            }
-        }
-        // 有人用域名打开网关、又在登录框里填了同一个域名（比如 dchat.xin:5555）时，
-        // 让网关自己去连那个公网地址是绕远路：安全组多半没开 5555，回家路上还有
-        // NAT 回环问题。这种情况直接改连自己配置的后端 —— 页面照样能用域名。
-        if (!selfHost.empty() && port == g_config.serverPort) {
-            std::string want = host;
-            std::string self = selfHost;
-            for (char& ch : want) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-            for (char& ch : self) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-            if (want == self) {
-                std::fprintf(stderr, "[session] server=%s 指向网关自身，改连后端 %s:%d\n",
-                             host.c_str(), g_config.serverHost.c_str(), g_config.serverPort);
-                std::fflush(stderr);
-                host = g_config.serverHost;
-                port = g_config.serverPort;
-            }
-        }
         std::fprintf(stderr, "[session] 上游 %s:%d\n", host.c_str(), port);
         std::fflush(stderr);
 
@@ -3246,6 +3705,8 @@ void ServeConnection(dchat::sock::Handle handle) {
         bool frameInMessage = false;
         char buffer[4096];
         int idleTimeouts = 0;
+        const std::size_t maxWsMessage =
+            (static_cast<std::size_t>(WebUploadLimitMb()) * 1024ull * 1024ull + 2) / 3 * 4 + 4096;
         while (!session->closed()) {
             const std::ptrdiff_t got = dchat::sock::Receive(handle, buffer, sizeof(buffer));
             if (got == 0) {
@@ -3288,6 +3749,10 @@ void ServeConnection(dchat::sock::Handle handle) {
                     offset = 10;
                 }
                 const bool masked = (b1 & 0x80) != 0;
+                if (!masked || length > maxWsMessage || frameMessage.size() > maxWsMessage - length) {
+                    session->Close();
+                    break;
+                }
                 const std::size_t maskBytes = masked ? 4 : 0;
                 if (pending.size() < offset + maskBytes + length) break;
                 std::string payload = pending.substr(offset + maskBytes, length);
@@ -3423,7 +3888,13 @@ void ServeConnection(dchat::sock::Handle handle) {
         std::string id = path.substr(6);
         const std::size_t q = id.find('?');
         if (q != std::string::npos) id = id.substr(0, q);
-        const std::string full = DownloadedPath(id);
+        const std::string ticket = PercentDecode([&]() {
+            const std::size_t at = path.find("ticket=");
+            if (at == std::string::npos) return std::string();
+            const std::size_t from = at + 7;
+            return path.substr(from, path.find('&', from) - from);
+        }());
+        const std::string full = DownloadedPath(id, ticket);
         FILE* file = (id.empty() || full.empty()) ? nullptr : std::fopen(full.c_str(), "rb");
         if (file == nullptr) {
             reply("404 Not Found", "text/plain; charset=utf-8",
@@ -3460,7 +3931,9 @@ void ServeConnection(dchat::sock::Handle handle) {
                      : std::string("Content-Disposition: attachment; filename=\"") +
                            AsciiFileNameFallback(name) + "\"; filename*=UTF-8''" +
                            Rfc5987Encode(name) + "\r\n") +
-                "Content-Length: " + std::to_string(size) + "\r\nConnection: close\r\n\r\n";
+                "Content-Length: " + std::to_string(size) +
+                "\r\nCache-Control: private, no-store\r\nReferrer-Policy: no-referrer"
+                "\r\nConnection: close\r\n\r\n";
             SendAll(handle, head.data(), head.size());
             char chunk[65536];
             std::size_t left = static_cast<std::size_t>(size);
@@ -4046,6 +4519,8 @@ int main(int argc, char** argv) {
         auto next = [&]() -> std::string { return (i + 1 < argc) ? argv[++i] : std::string(); };
         if (arg == "--port") {
             g_config.port = std::atoi(next().c_str());
+        } else if (arg == "--bind") {
+            g_config.bindHost = next();
         } else if (arg == "--server") {
             const std::string value = next();
             const std::size_t colon = value.rfind(':');
@@ -4074,7 +4549,7 @@ int main(int argc, char** argv) {
             // 管理页的权限判定读它：昵称在里面 = op = 登录后能进 /admin。
             g_config.adminsFile = next();
         } else if (arg == "--help" || arg == "-h") {
-            std::printf("用法：dchat-webd [--port 8080] [--server 127.0.0.1:5555] [--dl 目录]\n"
+            std::printf("用法：dchat-webd [--port 8080] [--bind 0.0.0.0] [--server 127.0.0.1:5555] [--dl 目录]\n"
                         "                 [--admin 127.0.0.1:5556] [--admin-token 口令文件]\n"
                         "                 [--admins dchat-admins.txt]\n");
             return 0;
@@ -4092,13 +4567,13 @@ int main(int argc, char** argv) {
         return 1;
     }
     dchat::sock::SetReuseAddress(listener);
-    const dchat::sock::Address address = dchat::sock::MakeAddress("0.0.0.0", g_config.port);
+    const dchat::sock::Address address = dchat::sock::MakeAddress(g_config.bindHost, g_config.port);
     if (!dchat::sock::Bind(listener, address) || !dchat::sock::Listen(listener, 32)) {
         std::fprintf(stderr, "监听 %d 失败\n", g_config.port);
         return 1;
     }
-    std::printf("dchat-webd 已启动：http://0.0.0.0:%d/  （上游 dchat %s:%d，下载目录 %s）\n",
-                g_config.port, g_config.serverHost.c_str(), g_config.serverPort,
+    std::printf("dchat-webd 已启动：http://%s:%d/  （上游 dchat %s:%d，下载目录 %s）\n",
+                g_config.bindHost.c_str(), g_config.port, g_config.serverHost.c_str(), g_config.serverPort,
                 g_config.dlDir.c_str());
     std::fflush(stdout);
 
