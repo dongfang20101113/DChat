@@ -82,10 +82,23 @@ document.getElementById('profileAccount').addEventListener('click', () => {
 document.getElementById('profileAppearance').addEventListener('click', () => {
   closeProfile(); document.getElementById('themeMode').focus();
 });
-document.getElementById('profileLogout').addEventListener('click', () => {
-  closeProfile(); credentials = null;
-  if (ws) ws.close();
+function signOut(broadcast = true) {
+  credentials = null;
+  clearTimeout(reconnectTimer);
+  try {
+    localStorage.removeItem('dchat_last');
+    localStorage.removeItem('dchat_login');
+    if (broadcast) localStorage.setItem('dchat_logout_epoch', String(Date.now()));
+  } catch (_) {}
+  fetch('/admin/logout', {method:'POST'}).catch(() => {});
+  if (ws) { ws.onclose = null; ws.close(); ws = null; }
   location.reload();
+}
+document.getElementById('profileLogout').addEventListener('click', () => {
+  closeProfile(); signOut();
+});
+window.addEventListener('storage', (event) => {
+  if (event.key === 'dchat_logout_epoch' && event.newValue) signOut(false);
 });
 const fileTickets = new Map();
 const pendingFileLinks = new Map();
@@ -691,6 +704,7 @@ function send(line) { if (ws && ws.readyState === 1) ws.send(line); }
 
 // ---- 连接：手动登录和自动登录共用这一个函数 ----
 let credentials = null;      // 有值 = 断开后要自动重连
+let reconnectTimer = null;
 let reconnectDelay = 2000;
 let loggedIn = false;        // 服务端确认过「已登录」
 
@@ -717,14 +731,18 @@ function onLoginRejected(text) {
   if (loggedIn) return false;  // 登录之后的 ERROR 是指令报错，和密码无关
   const credentialRejected = text.indexOf('密码错误') >= 0 ||
                              text.indexOf('用户名不存在') >= 0 ||
-                             text.indexOf('用户名已存在') >= 0;
-  credentials = null;
-  if (credentialRejected) {
-    try {
-      localStorage.removeItem('dchat_login');
-    } catch (e) { /* 隐私模式忽略 */ }
-    add('err', '登录信息被拒绝，请重新输入密码');
+                             text.indexOf('用户名已存在') >= 0 ||
+                             text.indexOf('已被封') >= 0 ||
+                             text.indexOf('登录失败次数过多') >= 0;
+  if (!credentialRejected) {
+    // 网关或网络暂时不可用时保留内存凭据，让 onclose 按退避策略重试。
+    if (ws && ws.readyState !== WebSocket.CLOSED) ws.close();
+    return false;
   }
+  credentials = null;
+  clearTimeout(reconnectTimer);
+  try { localStorage.removeItem('dchat_login'); } catch (_) {}
+  add('err', '登录信息被拒绝，请重新输入密码');
   // 这条连接已经是死的（登录没通过），直接关掉并摘掉所有回调：
   // 不关的话用户重新输入密码时会开出第二条连接，旧那条的帧还会继续往同一个
   // 日志区里写，看起来像两个人在说话。
@@ -784,13 +802,18 @@ function finishFileProgress(text) {
 }
 
 function connect(host, user, pass, reg) {
+  clearTimeout(reconnectTimer);
+  if (ws) {
+    ws.onopen = null; ws.onmessage = null; ws.onclose = null; ws.onerror = null;
+    try { ws.close(); } catch (_) {}
+  }
   document.getElementById('login').style.display = 'none';
   setState('连接中…', false);
   loggedIn = false;  // 每次连接都是一次新的登录：重连后要重新等「已登录」
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
   ws = new WebSocket(proto + location.host + '/ws');
+  const socket = ws;
   ws.onopen = () => {
-    reconnectDelay = 2000;  // 连上了就把退避重置
     setState('已连接', true);
     send('LOGIN\t' + user + '\t' + pass + '\t' + (reg ? '1' : '0'));
   };
@@ -914,6 +937,7 @@ function connect(host, user, pass, reg) {
         setState(f[1] + (f[2] ? '　' + f[2] : ''), f[1] === '已登录');
         loggedIn = (f[1] === '已登录');
         if (loggedIn) {
+          reconnectDelay = 2000;
           window.__MINE__ = f[2] || '';   // 记下自己的昵称，在线名单里要标「这是我」
           document.getElementById('profileName').textContent = window.__MINE__;
           profileTriggerEl.textContent = (window.__MINE__ || 'D').slice(0, 1).toUpperCase();
@@ -933,6 +957,9 @@ function connect(host, user, pass, reg) {
     }
   };
   ws.onclose = () => {
+    if (ws !== socket) return;
+    ws = null;
+    loggedIn = false;
     setState('已断开', false);
     fileTickets.clear();
     pendingFileLinks.clear();
@@ -953,8 +980,9 @@ function connect(host, user, pass, reg) {
     if (credentials) {
       const seconds = Math.round(reconnectDelay / 1000);
       add('sys', '连接断开，' + seconds + ' 秒后自动重连…');
-      setTimeout(() => connect(credentials.host, credentials.user, credentials.pass, false),
-                 reconnectDelay);
+      reconnectTimer = setTimeout(() => {
+        if (credentials) connect(credentials.host, credentials.user, credentials.pass, false);
+      }, reconnectDelay);
       reconnectDelay = Math.min(reconnectDelay * 2, 30000);
     }
   };

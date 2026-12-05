@@ -1,5 +1,6 @@
 const ROOM = document.getElementById('dchatConfig').dataset.room || '';
 let ws = null, credentials = null, reconnectDelay = 2000, myRole = '';
+let reconnectTimer = null;
 let loggedIn = false;   // 服务端确认过「已登录」（登录阶段的 ERROR 才当认证失败）
 let original = {};   // 服务端下发的原值，用来算「到底改了哪几项」
 let dirty = false;
@@ -27,13 +28,18 @@ function askOpen() {
 }
 
 function connect(host, user, pass) {
+  clearTimeout(reconnectTimer);
+  if (ws) {
+    ws.onopen = null; ws.onmessage = null; ws.onclose = null; ws.onerror = null;
+    try { ws.close(); } catch (_) {}
+  }
   el('login').style.display = 'none';
   setState('连接中…', false);
   loggedIn = false;
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
   ws = new WebSocket(proto + location.host + '/ws');
+  const socket = ws;
   ws.onopen = () => {
-    reconnectDelay = 2000;
     setState('已连接', true);
     send('LOGIN\t' + user + '\t' + pass + '\t0');
   };
@@ -42,6 +48,7 @@ function connect(host, user, pass) {
     if (f[0] === 'STATE') {
       setState(f[1] + (f[2] ? '　' + f[2] : ''), f[1] === '已登录');
       loggedIn = (f[1] === '已登录');
+      if (loggedIn) reconnectDelay = 2000;
       // 登录成功后进这个房间：SETTINGS 帧描述的是「当前会话」的设置，不进房就没有。
       // **要重试**：登录那一刻服务器还没把会话列表发过来，ChatCore 的 SwitchRoom
       // 会在本地查不到这个 id 而直接返回「没有这个会话」。列表到之前发的都白发。
@@ -59,9 +66,12 @@ function connect(host, user, pass) {
     }
     if (f[0] === 'ERROR') {
       msg(f[1], true);
-      // 登录阶段被拒：停掉自动重连，并把记住的密码清掉（设置页同样会登录）
+      // 只有确定是凭据无效时才停重连；网络或上游故障保留内存凭据。
       if (!loggedIn) {
+        const rejected = /密码错误|用户名不存在|用户名已存在|已被封|登录失败次数过多/.test(f[1] || '');
+        if (!rejected) { if (ws && ws.readyState !== WebSocket.CLOSED) ws.close(); return; }
         credentials = null;
+        clearTimeout(reconnectTimer);
         try {
           localStorage.removeItem('dchat_login');
         } catch (e) { /* 隐私模式忽略 */ }
@@ -78,15 +88,26 @@ function connect(host, user, pass) {
     // SYS / INFO 是聊天流的噪音，设置页不显示
   };
   ws.onclose = () => {
+    if (ws !== socket) return;
+    ws = null;
+    loggedIn = false;
     setState('已断开', false);
     if (credentials) {
-      setTimeout(() => connect(credentials.host, credentials.user, credentials.pass),
-                 reconnectDelay);
+      reconnectTimer = setTimeout(() => {
+        if (credentials) connect(credentials.host, credentials.user, credentials.pass);
+      }, reconnectDelay);
       reconnectDelay = Math.min(reconnectDelay * 2, 30000);
     }
   };
   ws.onerror = () => msg('连接出错', true);
 }
+window.addEventListener('storage', (event) => {
+  if (event.key !== 'dchat_logout_epoch' || !event.newValue) return;
+  credentials = null;
+  clearTimeout(reconnectTimer);
+  if (ws) { ws.onclose = null; ws.close(); ws = null; }
+  location.reload();
+});
 
 /** 把服务端下发的 8 项填进表单。 */
 function fill() {
