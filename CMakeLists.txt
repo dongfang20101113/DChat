@@ -446,6 +446,9 @@ if(DCHAT_PYTHON3_EXECUTABLE AND TARGET dchat_webd)
     add_test(NAME webd_route_smoke
              COMMAND "${DCHAT_PYTHON3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/smoke_webd.py"
                      "$<TARGET_FILE:dchat_webd>")
+    add_test(NAME web_session_integration
+             COMMAND "${DCHAT_PYTHON3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/session_webd.py"
+                     "$<TARGET_FILE:dchat_server>" "$<TARGET_FILE:dchat_webd>")
 endif()
 if(DCHAT_PYTHON3_EXECUTABLE AND TARGET dchat-dsh-bot)
     add_test(NAME bot_ui_route_smoke

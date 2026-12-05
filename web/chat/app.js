@@ -82,16 +82,18 @@ document.getElementById('profileAccount').addEventListener('click', () => {
 document.getElementById('profileAppearance').addEventListener('click', () => {
   closeProfile(); document.getElementById('themeMode').focus();
 });
-function signOut(broadcast = true) {
+async function signOut(broadcast = true) {
   credentials = null;
   clearTimeout(reconnectTimer);
   try {
     localStorage.removeItem('dchat_last');
     localStorage.removeItem('dchat_login');
+    localStorage.setItem('dchat_skip_resume', '1');
     if (broadcast) localStorage.setItem('dchat_logout_epoch', String(Date.now()));
   } catch (_) {}
-  fetch('/admin/logout', {method:'POST'}).catch(() => {});
   if (ws) { ws.onclose = null; ws.close(); ws = null; }
+  fetch('/admin/logout', {method:'POST', keepalive:true}).catch(() => {});
+  await window.DChatAuth.logout().catch(() => {});
   location.reload();
 }
 document.getElementById('profileLogout').addEventListener('click', () => {
@@ -99,6 +101,10 @@ document.getElementById('profileLogout').addEventListener('click', () => {
 });
 window.addEventListener('storage', (event) => {
   if (event.key === 'dchat_logout_epoch' && event.newValue) signOut(false);
+  if (event.key === 'dchat_login_epoch' && event.newValue && !credentials) {
+    try { localStorage.removeItem('dchat_skip_resume'); } catch (_) {}
+    restoreSession();
+  }
 });
 const fileTickets = new Map();
 const pendingFileLinks = new Map();
@@ -729,6 +735,17 @@ function notePasswordChange(text) {
  */
 function onLoginRejected(text) {
   if (loggedIn) return false;  // 登录之后的 ERROR 是指令报错，和密码无关
+  if (text.indexOf('昵称已被占用') >= 0) {
+    // The upstream permits one live socket per account. Keep the secure cookie
+    // so this tab can resume after the other tab closes.
+    credentials = null;
+    clearTimeout(reconnectTimer);
+    if (ws) { ws.onclose = null; ws.close(); ws = null; }
+    document.getElementById('login').style.display = '';
+    document.body.classList.remove('auth-checking');
+    setState('账号已在其他窗口连接', false);
+    return true;
+  }
   const credentialRejected = text.indexOf('密码错误') >= 0 ||
                              text.indexOf('用户名不存在') >= 0 ||
                              text.indexOf('用户名已存在') >= 0 ||
@@ -741,7 +758,11 @@ function onLoginRejected(text) {
   }
   credentials = null;
   clearTimeout(reconnectTimer);
-  try { localStorage.removeItem('dchat_login'); } catch (_) {}
+  try {
+    localStorage.removeItem('dchat_login');
+    localStorage.setItem('dchat_skip_resume', '1');
+  } catch (_) {}
+  window.DChatAuth.logout().catch(() => {});
   add('err', '登录信息被拒绝，请重新输入密码');
   // 这条连接已经是死的（登录没通过），直接关掉并摘掉所有回调：
   // 不关的话用户重新输入密码时会开出第二条连接，旧那条的帧还会继续往同一个
@@ -815,11 +836,29 @@ function connect(host, user, pass, reg) {
   const socket = ws;
   ws.onopen = () => {
     setState('已连接', true);
-    send('LOGIN\t' + user + '\t' + pass + '\t' + (reg ? '1' : '0'));
+    send(credentials && credentials.resume ? 'RESUME' :
+      'LOGIN\t' + user + '\t' + pass + '\t' + (reg ? '1' : '0'));
   };
   ws.onmessage = (ev) => {
     const f = ev.data.split('\t');
     switch (f[0]) {
+      case 'AUTH_REQUIRED':
+        credentials = null;
+        if (ws) { ws.onclose = null; ws.close(); ws = null; }
+        document.body.classList.remove('auth-checking');
+        document.getElementById('login').style.display = '';
+        setState('请重新登录', false);
+        break;
+      case 'AUTH_TICKET': {
+        const sessionCredentials = credentials;
+        window.DChatAuth.redeem(f[1]).then((ok) => {
+          if (!ok || !sessionCredentials || credentials !== sessionCredentials) return;
+          credentials.pass = '';
+          credentials.resume = true;
+          try { localStorage.setItem('dchat_login_epoch', String(Date.now())); } catch (_) {}
+        }).catch(() => add('err', '本次连接正常，但自动登录会话暂未保存'));
+        break;
+      }
       case 'SAY': {
         appendMessage({nick: f[1], time: f[2], text: f.slice(3, -2).join('\t'),
                        own: f[f.length - 2] === '1', atMe: f[f.length - 1] === '1'});
@@ -875,6 +914,8 @@ function connect(host, user, pass, reg) {
             if (pendingNewPass) {
               // 断开重连用内存里的那份，自动登录用 localStorage 里的那份，两份都要换
               if (credentials) credentials.pass = pendingNewPass;
+              if (credentials) credentials.resume = false;
+              send('REKEY\t' + pendingNewPass);
               localStorage.removeItem('dchat_login');
               add('sys', '当前连接的密码已更新');
               pendingNewPass = '';
@@ -1005,12 +1046,32 @@ document.getElementById('loginForm').addEventListener('submit', (e) => {
   try {
     localStorage.setItem('dchat_last', JSON.stringify({host: host, user: user}));
     localStorage.removeItem('dchat_login');
+    localStorage.removeItem('dchat_skip_resume');
   } catch (err) { /* 隐私模式下 localStorage 会抛异常，忽略即可 */ }
   add('sys', '正在连接 ' + host + ' …');
   connect(host, user, pass, reg);
 });
 
 // 打开页面时恢复昵称，但密码必须重新输入。
+function restoreSession() {
+  if (location.protocol !== 'https:' || credentials) {
+    document.body.classList.remove('auth-checking');
+    return;
+  }
+  try { if (localStorage.getItem('dchat_skip_resume') === '1') {
+    document.body.classList.remove('auth-checking'); return;
+  } } catch (_) {}
+  document.body.classList.add('auth-checking');
+  window.DChatAuth.state().then((valid) => {
+    if (valid && !credentials) {
+      credentials = {host:defaultServer(), user:'', pass:'', resume:true};
+      connect(credentials.host, '', '', false);
+    }
+  }).catch(() => {
+    document.getElementById('transportNote').textContent = '暂时无法检查会话；网络恢复后会重试。';
+  }).finally(() => document.body.classList.remove('auth-checking'));
+}
+
 (function autoLogin() {
   let last = null;
   try {
@@ -1024,7 +1085,9 @@ document.getElementById('loginForm').addEventListener('submit', (e) => {
   const userInput = document.getElementById('user');
   if (last && last.user) userInput.value = last.user;
   if (userInput.value) document.getElementById('pass').focus();
+  restoreSession();
 })();
+window.addEventListener('online', () => { if (!credentials) restoreSession(); });
 
 /**
  * 把输入框里的内容读成一条消息文本。

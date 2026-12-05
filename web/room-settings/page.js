@@ -41,10 +41,29 @@ function connect(host, user, pass) {
   const socket = ws;
   ws.onopen = () => {
     setState('已连接', true);
-    send('LOGIN\t' + user + '\t' + pass + '\t0');
+    send(credentials && credentials.resume ? 'RESUME' :
+      'LOGIN\t' + user + '\t' + pass + '\t0');
   };
   ws.onmessage = (ev) => {
     const f = ev.data.split('\t');
+    if (f[0] === 'AUTH_REQUIRED') {
+      credentials = null;
+      if (ws) { ws.onclose = null; ws.close(); ws = null; }
+      el('login').style.display = '';
+      document.body.classList.remove('auth-checking');
+      setState('请重新登录', false);
+      return;
+    }
+    if (f[0] === 'AUTH_TICKET') {
+      const active = credentials;
+      window.DChatAuth.redeem(f[1]).then((ok) => {
+        if (!ok || !active || credentials !== active) return;
+        credentials.pass = '';
+        credentials.resume = true;
+        try { localStorage.setItem('dchat_login_epoch', String(Date.now())); } catch (_) {}
+      }).catch(() => msg('当前连接正常，但自动登录会话暂未保存', true));
+      return;
+    }
     if (f[0] === 'STATE') {
       setState(f[1] + (f[2] ? '　' + f[2] : ''), f[1] === '已登录');
       loggedIn = (f[1] === '已登录');
@@ -68,13 +87,24 @@ function connect(host, user, pass) {
       msg(f[1], true);
       // 只有确定是凭据无效时才停重连；网络或上游故障保留内存凭据。
       if (!loggedIn) {
+        if ((f[1] || '').includes('昵称已被占用')) {
+          credentials = null;
+          clearTimeout(reconnectTimer);
+          if (ws) { ws.onclose = null; ws.close(); ws = null; }
+          el('login').style.display = '';
+          document.body.classList.remove('auth-checking');
+          setState('账号已在其他窗口连接', false);
+          return;
+        }
         const rejected = /密码错误|用户名不存在|用户名已存在|已被封|登录失败次数过多/.test(f[1] || '');
         if (!rejected) { if (ws && ws.readyState !== WebSocket.CLOSED) ws.close(); return; }
         credentials = null;
         clearTimeout(reconnectTimer);
         try {
           localStorage.removeItem('dchat_login');
+          localStorage.setItem('dchat_skip_resume', '1');
         } catch (e) { /* 隐私模式忽略 */ }
+        window.DChatAuth.logout().catch(() => {});
         el('login').style.display = '';
         // 这条连接已经死了，摘掉回调再关：否则重新登录时会多出一条连接
         if (ws) {
@@ -102,11 +132,17 @@ function connect(host, user, pass) {
   ws.onerror = () => msg('连接出错', true);
 }
 window.addEventListener('storage', (event) => {
-  if (event.key !== 'dchat_logout_epoch' || !event.newValue) return;
-  credentials = null;
-  clearTimeout(reconnectTimer);
-  if (ws) { ws.onclose = null; ws.close(); ws = null; }
-  location.reload();
+  if (!event.newValue) return;
+  if (event.key === 'dchat_login_epoch' && !credentials) {
+    try { localStorage.removeItem('dchat_skip_resume'); } catch (_) {}
+    restoreSession();
+  }
+  if (event.key === 'dchat_logout_epoch') {
+    credentials = null;
+    clearTimeout(reconnectTimer);
+    if (ws) { ws.onclose = null; ws.close(); ws = null; }
+    location.reload();
+  }
 });
 
 /** 把服务端下发的 8 项填进表单。 */
@@ -197,11 +233,30 @@ el('loginForm').addEventListener('submit', (e) => {
   try {
     localStorage.setItem('dchat_last', JSON.stringify({host, user: credentials.user}));
     localStorage.removeItem('dchat_login');
+    localStorage.removeItem('dchat_skip_resume');
   } catch (err) { /* 隐私模式忽略 */ }
   connect(credentials.host, credentials.user, credentials.pass);
 });
 
-// 设置页仅复用昵称，密码每次由用户输入。
+function restoreSession() {
+  if (location.protocol !== 'https:' || credentials) {
+    document.body.classList.remove('auth-checking'); return;
+  }
+  try { if (localStorage.getItem('dchat_skip_resume') === '1') {
+    document.body.classList.remove('auth-checking'); return;
+  } } catch (_) {}
+  document.body.classList.add('auth-checking');
+  window.DChatAuth.state().then((valid) => {
+    if (valid && !credentials) {
+      credentials = {host:'本站网关', user:'', pass:'', resume:true};
+      connect(credentials.host, '', '');
+    }
+  }).catch(() => {
+    el('loginHint').textContent = '暂时无法检查会话；网络恢复后会重试。';
+  }).finally(() => document.body.classList.remove('auth-checking'));
+}
+
+// 设置页复用安全会话；HTTP 环境仍需手动输入密码。
 (function autoLogin() {
   let last = null;
   try {
@@ -212,4 +267,6 @@ el('loginForm').addEventListener('submit', (e) => {
   el('host').readOnly = true;
   if (last && last.user) el('user').value = last.user;
   if (ROOM) msg('要改「' + ROOM + '」的设置，先登录。', true);
+  restoreSession();
 })();
+window.addEventListener('online', () => { if (!credentials) restoreSession(); });
