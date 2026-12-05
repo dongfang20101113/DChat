@@ -452,10 +452,7 @@ bool HttpPostJson(const std::string& url, const std::vector<std::string>& header
     }
     if (result.exitCode != 0) {
         if (error != nullptr) {
-            *error = "curl 退出码 " + std::to_string(result.exitCode) +
-                     (result.stderrTail.empty()
-                          ? std::string()
-                          : "：" + TrimText(result.stderrTail.substr(0, 400)));
+            *error = "curl 退出码 " + std::to_string(result.exitCode);
         }
         return false;
     }
@@ -545,12 +542,11 @@ ApiTurnResult RunApiTurn(const ApiRunOptions& options, const std::vector<ApiMess
         JsonValue root;
         std::string parseError;
         if (!ParseJsonValue(response, &root, &parseError)) {
-            turn.error = "接口返回的不是合法 JSON：" + parseError + "（原始内容：" +
-                         response.substr(0, 300) + "）";
+            turn.error = "接口返回的不是合法 JSON";
             return turn;
         }
-        if (const JsonValue* apiError = root.Find("error")) {
-            turn.error = "接口报错：" + apiError->GetString("message", "未知错误");
+        if (root.Find("error") != nullptr) {
+            turn.error = "接口报错，请检查模型服务配置";
             return turn;
         }
         // 用量：接口每次响应都带 usage，工具来回多轮就累加。
@@ -565,12 +561,12 @@ ApiTurnResult RunApiTurn(const ApiRunOptions& options, const std::vector<ApiMess
         }
         const std::vector<JsonValue> choices = root.GetArray("choices");
         if (choices.empty()) {
-            turn.error = "接口没有返回 choices（原始内容：" + response.substr(0, 300) + "）";
+            turn.error = "接口没有返回 choices";
             return turn;
         }
         const JsonValue* message = choices[0].Find("message");
         if (message == nullptr) {
-            turn.error = "接口返回里没有 message（原始内容：" + response.substr(0, 300) + "）";
+            turn.error = "接口返回里没有 message";
             return turn;
         }
         const std::string content = message->GetString("content");
@@ -614,10 +610,10 @@ ApiTurnResult RunApiTurn(const ApiRunOptions& options, const std::vector<ApiMess
             JsonValue args;
             std::string argsError;
             if (!ParseJsonValue(rawArgs.empty() ? std::string("{}") : rawArgs, &args, &argsError)) {
-                log("工具参数不是合法 JSON：" + argsError);
+                log("工具参数不是合法 JSON");
             }
             ToolOutcome outcome = ExecuteTool(options, name, args);
-            log("工具 " + name + " → " + TrimText(outcome.text).substr(0, 200));
+            log("工具调用已完成");
             if (outcome.sendFile) turn.files.push_back(outcome.filePath);
             messages += ",{\"role\":\"tool\",\"tool_call_id\":" + JsonQuote(id) +
                         ",\"content\":" + JsonQuote(outcome.text) + "}";

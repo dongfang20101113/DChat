@@ -111,7 +111,8 @@ int ParseHttpRequest(const std::string& buffer, HttpRequest* out, std::size_t* t
             const std::size_t question = target.find('?');
             request.path = UrlDecode((question == std::string::npos) ? target : target.substr(0, question));
             request.query = (question == std::string::npos) ? std::string() : target.substr(question + 1);
-            if (request.method != "GET" && request.method != "POST" && request.method != "OPTIONS") {
+            if (request.method != "GET" && request.method != "HEAD" &&
+                request.method != "POST" && request.method != "OPTIONS") {
                 return -1;
             }
         } else {
@@ -193,6 +194,7 @@ void HttpServer::Loop() {
         std::string buffer;
         HttpResponse response;
         bool answered = false;
+        bool headRequest = false;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         while (!stopping_ && std::chrono::steady_clock::now() < deadline) {
             char chunk[4096];
@@ -209,6 +211,7 @@ void HttpServer::Loop() {
                 break;
             }
             if (status == 1) {
+                headRequest = request.method == "HEAD";
                 buffer.resize(total);
                 if (request.method == "OPTIONS") {
                     // 只回"不支持跨域"，不返回任何 CORS 头：管理界面同源访问，用不到
@@ -225,17 +228,28 @@ void HttpServer::Loop() {
             response.status = 408;
             response.body = "{\"ok\":false,\"error\":\"timeout\"}";
         }
-        std::string header = "HTTP/1.1 " + std::to_string(response.status) + " OK\r\n" +
+        const char* reason = response.status == 304 ? "Not Modified" :
+                             response.status == 303 ? "See Other" :
+                             response.status == 200 ? "OK" : "Response";
+        std::string header = "HTTP/1.1 " + std::to_string(response.status) + " " + reason + "\r\n" +
                              "Content-Type: " + response.contentType + "\r\n" +
-                             "Content-Length: " + std::to_string(response.body.size()) + "\r\n" +
-                             "Cache-Control: no-store\r\n"
-                             "X-Content-Type-Options: nosniff\r\n";
+                             "Content-Length: " + std::to_string(response.body.size()) + "\r\n"
+                             "X-Content-Type-Options: nosniff\r\n"
+                             "Referrer-Policy: no-referrer\r\n"
+                             "Permissions-Policy: camera=(), geolocation=()\r\n"
+                             "X-Frame-Options: DENY\r\n"
+                             "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; "
+                             "img-src 'self' data: blob:; connect-src 'self'; form-action 'self'; "
+                             "base-uri 'none'; object-src 'none'; frame-ancestors 'none'\r\n";
+        bool hasCacheControl = false;
         for (const auto& extra : response.headers) {
+            if (extra.first == "Cache-Control") hasCacheControl = true;
             header += extra.first + ": " + extra.second + "\r\n";
         }
+        if (!hasCacheControl) header += "Cache-Control: no-store\r\n";
         header += "Connection: close\r\n\r\n";
         sock::SendAll(client, header.data(), header.size());
-        sock::SendAll(client, response.body.data(), response.body.size());
+        if (!headRequest) sock::SendAll(client, response.body.data(), response.body.size());
         sock::Close(client);
     }
 }

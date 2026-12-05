@@ -1,0 +1,13 @@
+* { box-sizing:border-box; }
+html { background:var(--bg); }
+body { margin:0; background:var(--bg); color:var(--text);
+  font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif; }
+:is(button,input,select,textarea) { font:inherit; }
+:is(button,a,input,select,textarea,[tabindex]):focus-visible {
+  outline:2px solid var(--accent); outline-offset:2px;
+}
+button:disabled { opacity:.55; cursor:not-allowed; }
+@media (prefers-reduced-motion:reduce) {
+  *,*::before,*::after { scroll-behavior:auto!important; animation-duration:0.01ms!important;
+    transition-duration:0.01ms!important; }
+}

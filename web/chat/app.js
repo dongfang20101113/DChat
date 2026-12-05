@@ -1,0 +1,1350 @@
+const pageConfig = document.getElementById('dchatConfig').dataset;
+window.DCHAT_ROOM = pageConfig.room;
+const UPLOAD_MB = Number(pageConfig.uploadMb);
+const CHAT_COLOR = pageConfig.chatColor === 'true';
+const logEl = document.getElementById('log');
+const stateEl = document.getElementById('state');
+const inputEl = document.getElementById('input');
+const sendEl = document.getElementById('send');
+const themeModeEl = document.getElementById('themeMode');
+const accentColorEl = document.getElementById('accentColor');
+const loginThemeModeEl = document.getElementById('loginThemeMode');
+const loginAccentColorEl = document.getElementById('loginAccentColor');
+function setAccent(color) {
+  return window.DChatTheme.setAccent(color, true);
+}
+function applyTheme() {
+  const mode = themeModeEl.value;
+  loginThemeModeEl.value = mode;
+  try { localStorage.setItem('dchat_theme', mode); } catch (_) {}
+  window.DChatTheme.apply();
+  const saved = document.documentElement.style.getPropertyValue('--accent');
+  accentColorEl.value = saved || (document.documentElement.dataset.theme === 'light' ? '#6966e9' : '#7775f7');
+  loginAccentColorEl.value = accentColorEl.value;
+  if (saved) setAccent(saved);
+}
+try {
+  const saved = localStorage.getItem('dchat_theme');
+  themeModeEl.value = saved === 'light' || saved === 'system' ? saved : 'dark';
+} catch (_) {}
+applyTheme();
+themeModeEl.addEventListener('change', applyTheme);
+loginThemeModeEl.addEventListener('change', () => { themeModeEl.value = loginThemeModeEl.value; applyTheme(); });
+matchMedia('(prefers-color-scheme:light)').addEventListener('change', () => {
+  if (themeModeEl.value === 'system') applyTheme();
+});
+accentColorEl.addEventListener('change', () => {
+  const adjusted = setAccent(accentColorEl.value);
+  if (adjusted) accentColorEl.value = adjusted;
+  loginAccentColorEl.value = accentColorEl.value;
+});
+loginAccentColorEl.addEventListener('change', () => {
+  accentColorEl.value = loginAccentColorEl.value;
+  accentColorEl.dispatchEvent(new Event('change'));
+});
+if (location.protocol !== 'https:' && location.hostname !== 'localhost' &&
+    location.hostname !== '127.0.0.1') {
+  document.getElementById('transportNote').textContent =
+    'HTTP 未加密，请谨慎登录。';
+} else {
+  document.getElementById('transportNote').textContent =
+    location.protocol === 'https:' ? '连接已加密。' : '本机预览连接。';
+}
+let ws = null;
+const profileTriggerEl = document.getElementById('profileTrigger');
+const profileMenuEl = document.getElementById('profileMenu');
+function closeProfile() {
+  profileMenuEl.hidden = true;
+  profileTriggerEl.setAttribute('aria-expanded', 'false');
+}
+profileTriggerEl.addEventListener('click', () => {
+  profileMenuEl.hidden = !profileMenuEl.hidden;
+  profileTriggerEl.setAttribute('aria-expanded', profileMenuEl.hidden ? 'false' : 'true');
+  if (!profileMenuEl.hidden) document.getElementById('profileAccount').focus();
+});
+document.addEventListener('click', (e) => {
+  if (!profileMenuEl.contains(e.target) && e.target !== profileTriggerEl) closeProfile();
+});
+document.getElementById('profileAccount').addEventListener('click', () => {
+  closeProfile(); document.getElementById('btnPanel').click();
+  document.querySelector('#rpanel .tabs button[data-tab="account"]').click();
+});
+document.getElementById('profileAppearance').addEventListener('click', () => {
+  closeProfile(); document.getElementById('themeMode').focus();
+});
+document.getElementById('profileLogout').addEventListener('click', () => {
+  closeProfile(); credentials = null;
+  if (ws) ws.close();
+  location.reload();
+});
+const fileTickets = new Map();
+const pendingFileLinks = new Map();
+const fileObjectUrls = new Map();
+async function fetchFileBlob(id) {
+  const ticket = fileTickets.get(id);
+  if (!ticket) throw new Error('附件票据已过期，请重新获取');
+  const response = await fetch('/file/' + encodeURIComponent(id), {
+    headers: {'X-Dchat-Ticket': ticket}, cache:'no-store'
+  });
+  if (!response.ok) throw new Error('附件读取失败（HTTP ' + response.status + '）');
+  return response.blob();
+}
+async function fileUrl(id) {
+  if (fileObjectUrls.has(id)) return fileObjectUrls.get(id);
+  const url = URL.createObjectURL(await fetchFileBlob(id));
+  fileObjectUrls.set(id, url);
+  return url;
+}
+async function downloadFile(id, name) {
+  try {
+    const url = URL.createObjectURL(await fetchFileBlob(id));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name || id;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (error) { add('err', error.message || '附件下载失败'); }
+}
+function prepareFileLink(a, id, name) {
+  a.href = '#';
+  a.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (fileTickets.has(id)) { downloadFile(id, name); return; }
+    pendingFileLinks.set(id, name || id);
+    add('sys', '正在准备附件 ' + id + ' …');
+    send('INPUT\t/get ' + id);
+  });
+}
+let roomBuf = [];      // 正在收的一批会话
+let currentRoom = '';  // 网关告诉我们"当前在哪个会话"
+
+// URL 里指定的房间（`/room/<房间名>` 进入时由服务端注入；从根路径进来是空串）
+const pageRoom = window.DCHAT_ROOM || '';
+// 想要待在哪个房间。它会跟着左侧点击/前进后退变，**不能**直接改 pageRoom，
+// 否则断线重连后会被拽回最初那个房间。
+let wantRoom = pageRoom;
+// 等房间列表到了再进。
+//
+// **为什么不能登录一成功就发 /open**：ChatCore::SwitchRoom 会先在本地 rooms_ 里查
+// 这个 id，查不到就判「没有这个会话」直接返回；而登录那一刻服务端的 ROOMLIST 还没到，
+// rooms_ 是空的。紧接着 ROOMLIST_END 又会把用户落到大厅 ——
+// 结果就是「网址写着 /room/test，页面却停在大厅」。
+let pendingOpenRoom = '';
+
+/** 同步「房间设置」和「机器人」入口：没房间就藏起来。 */
+function syncRoomLink() {
+  const rset = document.getElementById('rset');
+  const botlink = document.getElementById('botlink');
+  if (wantRoom) {
+    rset.href = '/room/' + encodeURIComponent(wantRoom) + '/settings';
+    rset.style.display = 'flex';
+    // 机器人管理只在群的命名空间下（没有独立的总览页）
+    botlink.href = '/room/' + encodeURIComponent(wantRoom) + '/bot/manage';
+    botlink.style.display = 'flex';
+  } else {
+    rset.style.display = 'none';
+    botlink.style.display = 'none';
+  }
+}
+syncRoomLink();
+
+/** 切到一个房间：改 URL + 更新设置入口 + 真的发 /open。 */
+function goRoom(id, push) {
+  if (!id) return;
+  if (id === currentRoom) return;
+  wantRoom = id;
+  if (push) history.pushState({room: id}, '', '/room/' + encodeURIComponent(id));
+  syncRoomLink();
+  const wanted = roomBuf.find((room) => room[1] === id);
+  if (wanted) document.getElementById('where').textContent = wanted[3] || id;
+  document.querySelectorAll('#roomItems .room').forEach((row) => {
+    const selected = row.dataset.roomId === id;
+    row.classList.toggle('on', selected);
+    row.setAttribute('aria-current', selected ? 'page' : 'false');
+  });
+  document.querySelector('.conversation').classList.add('switching');
+  clearTimeout(goRoom.timeout);
+  goRoom.timeout = setTimeout(() => document.querySelector('.conversation').classList.remove('switching'), 5000);
+  send('INPUT\t/open ' + id);
+  if (!document.getElementById('contextPanel').hidden)
+    document.getElementById('memberItems').textContent = '正在加载成员…';
+}
+const commandPaletteEl = document.getElementById('commandPalette');
+const commandInputEl = document.getElementById('commandInput');
+const commandResultsEl = document.getElementById('commandResults');
+let commandReturnFocus = null;
+function trapDialogFocus(dialog, event) {
+  if (event.key !== 'Tab') return;
+  const controls = [...dialog.querySelectorAll('button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')]
+    .filter(node => node.getClientRects().length > 0);
+  if (!controls.length) { event.preventDefault(); return; }
+  const first = controls[0], last = controls[controls.length - 1];
+  if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+    event.preventDefault(); last.focus();
+  } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+    event.preventDefault(); first.focus();
+  }
+}
+function closeCommands() {
+  commandPaletteEl.hidden = true;
+  if (commandReturnFocus && document.contains(commandReturnFocus)) commandReturnFocus.focus();
+}
+function renderCommands() {
+  const query = commandInputEl.value.trim().toLocaleLowerCase();
+  const actions = [
+    {label:'撰写消息', run:() => inputEl.focus()},
+    {label:'房间与成员操作', run:() => document.getElementById('btnPanel').click()},
+    {label:'查看当前会话成员', run:() => document.getElementById('contextToggle').click()},
+    {label:'下载客户端', run:() => { location.href = '/download'; }}
+  ];
+  if (wantRoom) actions.push({label:'房间设置', run:() => { location.href = document.getElementById('rset').href; }});
+  if (document.getElementById('adminlink').style.display !== 'none')
+    actions.push({label:'服务器管理', run:() => { location.href = '/admin'; }});
+  for (const room of roomBuf) {
+    if (room[1]) actions.push({label:'切换会话 · ' + (room[3] || room[1]), run:() => goRoom(room[1], true)});
+  }
+  commandResultsEl.replaceChildren();
+  let count = 0;
+  for (const action of actions) {
+    if (query && !action.label.toLocaleLowerCase().includes(query)) continue;
+    const button = document.createElement('button');
+    button.className = 'command-item'; button.type = 'button'; button.textContent = action.label;
+    button.addEventListener('click', () => { closeCommands(); action.run(); });
+    commandResultsEl.appendChild(button); count++;
+  }
+  if (!count) {
+    const empty = document.createElement('div'); empty.className = 'command-empty';
+    empty.textContent = '没有匹配的会话或操作'; commandResultsEl.appendChild(empty);
+  }
+}
+function openCommands() {
+  if (!loggedIn) return;
+  commandReturnFocus = document.activeElement;
+  commandInputEl.value = '';
+  commandPaletteEl.hidden = false;
+  renderCommands(); commandInputEl.focus();
+}
+commandInputEl.addEventListener('input', renderCommands);
+commandInputEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { const first = commandResultsEl.querySelector('button'); if (first) first.click(); }
+});
+commandPaletteEl.addEventListener('click', (e) => { if (e.target === commandPaletteEl) closeCommands(); });
+commandPaletteEl.addEventListener('keydown', (e) => trapDialogFocus(commandPaletteEl, e));
+
+// 浏览器前进/后退：地址变了就跟着切房间
+window.addEventListener('popstate', () => {
+  const parts = location.pathname.replace(/^\/+/, '').split('/');
+  const id = (parts[0] === 'room' && parts[1]) ? decodeURIComponent(parts[1]) : '';
+  if (id && id !== wantRoom) goRoom(id, false);
+});
+
+/**
+ * 房间列表到了才真正切房间。
+ *
+ * 调用点有两个：登录成功时、每次收到 ROOMS_END 时。谁先到都行，条件满足了才动手。
+ * 列表里没有这个房间就别硬切（会被服务端拒绝），并且**把地址改回 / **——
+ * 地址栏写着 /room/test 而实际停在大厅，是最容易让人以为"页面坏了"的那种不一致。
+ */
+function tryOpenPending() {
+  if (!pendingOpenRoom) return;
+  if (!roomBuf.length) return;                 // 列表还没到
+  const target = pendingOpenRoom;
+  if (target === currentRoom) { pendingOpenRoom = ''; return; }
+  let found = false;
+  for (const f of roomBuf) { if (f[1] === target) found = true; }
+  pendingOpenRoom = '';
+  if (!found) {
+    add('err', '没有这个会话：' + target + '（你可能不在里面，或 ID 打错了）');
+    if (location.pathname !== '/') history.replaceState({}, '', '/');
+    return;
+  }
+  add('sys', '正在进入 ' + target + ' …');
+  send('INPUT\t/open ' + target);
+}
+
+function add(kind, text) {
+  const d = document.createElement('div');
+  d.className = 'row ' + kind;
+  d.textContent = text;
+  logEl.appendChild(d);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+/**
+ * 消息正文里的附件标记：`[[file:附件ID|URL编码的文件名]]`。
+ *
+ * 为什么用文本标记而不是另开协议：一条消息就是一段文本（服务端只认文本），
+ * 想「文字里任意位置插图片」，唯一不改协议的办法就是让附件在正文里占一段标记，
+ * 网页端把它渲染成图片/文件卡片，其余客户端只会看到这段标记本身（已知代价）。
+ */
+const FILE_MARK_RE = /\[\[file:([A-Za-z0-9_-]+)(?:\|([^\]]*))?\]\]/g;
+const IMG_NAME_RE = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
+
+/**
+ * 彩色文字：和桌面端/安卓端**同一套规则**（client_core/chat_color.cpp）：
+ *   `&0`～`&f`         16 个快捷色（大小写都认）
+ *   `&#rrggbb`         任意十六进制色
+ *   `&&`               一个字面量 &
+ * 认不出来的 `&x` 原样保留 —— 不能把用户打的字吃掉。
+ */
+const QUICK_COLORS = ['#000000', '#0000aa', '#00aa00', '#00aaaa', '#aa0000', '#aa00aa',
+                      '#aa5500', '#aaaaaa', '#555555', '#5555ff', '#55ff55', '#55ffff',
+                      '#ff5555', '#ff55ff', '#ffff55', '#ffffff'];
+const QUICK_DIGITS = '0123456789abcdef';
+
+/** 把文本按色码切成 [{text, color}]，color 为空表示默认色。 */
+function splitColorSegments(text, maxSpans) {
+  const out = [];
+  let cur = { text: '', color: '' };
+  let spans = 0;
+  const flush = () => {
+    if (cur.text) { out.push(cur); cur = { text: '', color: cur.color }; }
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch !== '&') { cur.text += ch; continue; }
+    const next = text[i + 1];
+    if (next === undefined) { cur.text += ch; break; }
+    if (next === '&') { cur.text += '&'; i++; continue; }
+    if (next === '#') {
+      const hex = text.substr(i + 2, 6);
+      if (hex.length === 6 && /^[0-9a-fA-F]{6}$/.test(hex)) {
+        // 超过段数上限也要把色码吃掉，只是不再换色 —— 桌面端就是这样
+        //（chat_color.cpp：只停止开新段，剩下的文字一个字都不能丢）
+        if (spans < maxSpans) {
+          flush();
+          cur.color = '#' + hex.toLowerCase();
+          spans++;
+        }
+        i += 7;
+        continue;
+      }
+      cur.text += ch;   // &# 后面不是 6 位十六进制：当普通字符
+      continue;
+    }
+    const idx = QUICK_DIGITS.indexOf(next.toLowerCase());
+    if (idx >= 0) {
+      if (spans < maxSpans) {
+        flush();
+        cur.color = QUICK_COLORS[idx];
+        spans++;
+      }
+      i++;
+      continue;
+    }
+    cur.text += ch;
+  }
+  flush();
+  return out;
+}
+
+/** 正在等 /get 的图片：附件 id -> [img 元素] */
+const imageWaiters = new Map();
+/** 已经发过 /get 的附件 id（同一条消息只请求一次） */
+const imageRequested = new Set();
+/** 确定取不回来的附件 id：别再反复试，省得把会话打挂 */
+const imageFailed = new Set();
+/** 取图队列：串行，最多一条 /get 在飞 */
+const imageQueue = [];
+let imageBusy = false;
+
+/**
+ * 图片预览的取图流程：
+ *   /file/<id> 只在「网关本机已经下载过这个附件」时才回 200，否则 404。
+ *   所以这里先发一条 /get（让网关去服务器取），等 FILE 帧回来再把 src 指过去。
+ *   图片一律不带文件名（alt 留空），加载中是一块灰底占位，失败就不显示。
+ */
+function wireImage(img, id) {
+  img.alt = '';
+  img.classList.add('loading');
+  const list = imageWaiters.get(id) || [];
+  list.push(img);
+  imageWaiters.set(id, list);
+  // ⚠️ 串行取图，一次只放一条 /get 出去。
+  // 以前是每条消息一渲染就立刻发：历史里有十几张图 = 十几条 /get 同时打过去，
+  // 会话被打到断线重连，用户看到的就是"消息发不出去"。
+  if (imageFailed.has(id)) return;
+  if (!imageRequested.has(id)) {
+    imageRequested.add(id);
+    imageQueue.push(id);
+    pumpImageQueue();
+  }
+  setTimeout(() => {
+    if (img.classList.contains('loading')) img.classList.add('failed');
+  }, 15000);
+}
+
+/** 串行取图：上一条 /get 发出 4 秒后才放下一条。 */
+function pumpImageQueue() {
+  if (imageBusy || !imageQueue.length) return;
+  const id = imageQueue.shift();
+  imageBusy = true;
+  send('INPUT\t/get ' + id);
+  setTimeout(() => { imageBusy = false; pumpImageQueue(); }, 4000);
+}
+
+/** 取不到（过期/被清）：把占位换成一句灰字，别留一个空框给用户猜。 */
+function failImages(id, note) {
+  imageFailed.add(id);      // 以后不再为这个附件发 /get
+  const list = imageWaiters.get(id);
+  imageBusy = false;
+  pumpImageQueue();
+  if (!list || !list.length) return;
+  imageWaiters.delete(id);
+  for (const img of list) {
+    img.classList.remove('loading');
+    img.classList.add('failed');
+    const tip = document.createElement('span');
+    tip.className = 'img-expired';
+    tip.textContent = note || '图片已过期';
+    if (img.parentNode) img.parentNode.insertBefore(tip, img.nextSibling);
+  }
+}
+/** FILE 帧到了：把等这张图的 <img> 一次性点亮。 */
+function revealImages(id) {
+  const list = imageWaiters.get(id);
+  if (!list || !list.length) return false;
+  fileUrl(id).then((url) => {
+    imageWaiters.delete(id);
+    imageBusy = false;
+    for (const img of list) {
+      img.classList.remove('loading', 'failed');
+      img.src = url;
+    }
+    pumpImageQueue();
+  }).catch(() => failImages(id, '图片读取失败，请重试'));
+  return true;
+}
+/** 把 @某人 画成金色（如果这一段本身设了颜色，就用那段的颜色）。 */
+function appendTextWithAt(host, text, color) {
+  const wrap = (node) => {
+    if (!color) return node;
+    const span = document.createElement('span');
+    span.style.color = color;
+    span.appendChild(node);
+    return span;
+  };
+  const re = /@[^\s@]+/g;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) {
+      host.appendChild(wrap(document.createTextNode(text.slice(last, m.index))));
+    }
+    const s = document.createElement('span');
+    if (color) {
+      s.style.color = color;
+    } else {
+      s.className = 'at';
+    }
+    s.textContent = m[0];
+    host.appendChild(s);
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) host.appendChild(wrap(document.createTextNode(text.slice(last))));
+}
+
+/** 带颜色的一段文字（服务端关了 chatcolor 就整段原样输出）。 */
+function appendStyledText(host, text) {
+  if (!CHAT_COLOR) {
+    appendTextWithAt(host, text, '');
+    return;
+  }
+  const segments = splitColorSegments(text, 64);
+  for (const seg of segments) appendTextWithAt(host, seg.text, seg.color);
+}
+
+/** 安全的 Markdown 子集：只创建 DOM 节点，不把用户文本交给 innerHTML。 */
+function appendMarkdownInline(host, text) {
+  const token = /(\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))/g;
+  let last = 0, match;
+  while ((match = token.exec(text))) {
+    if (match.index > last) appendStyledText(host, text.slice(last, match.index));
+    let node;
+    if (match[2]) { node = document.createElement('strong'); appendStyledText(node, match[2]); }
+    else if (match[3]) { node = document.createElement('em'); appendStyledText(node, match[3]); }
+    else if (match[4]) { node = document.createElement('code'); node.className = 'md-inline-code'; node.textContent = match[4]; }
+    else {
+      node = document.createElement('a'); node.className = 'md-link';
+      node.href = match[6]; node.target = '_blank'; node.rel = 'noopener noreferrer';
+      appendStyledText(node, match[5]);
+    }
+    host.appendChild(node);
+    last = token.lastIndex;
+  }
+  if (last < text.length) appendStyledText(host, text.slice(last));
+}
+function appendMarkdownText(host, text) {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  let code = null, codeLines = [];
+  for (const line of lines) {
+    if (/^\s*```/.test(line)) {
+      if (code) { code.textContent = codeLines.join('\n'); host.appendChild(code); code = null; }
+      else { code = document.createElement('pre'); code.className = 'md-code'; codeLines = []; }
+      continue;
+    }
+    if (code) { codeLines.push(line); continue; }
+    if (!line.trim()) { const gap = document.createElement('div'); gap.className = 'md-gap'; host.appendChild(gap); continue; }
+    const heading = /^(#{1,3})\s+(.+)$/.exec(line);
+    const quote = /^>\s?(.*)$/.exec(line);
+    const list = /^(\s*)([-*]|\d+\.)\s+(.+)$/.exec(line);
+    const block = document.createElement('div');
+    block.className = heading ? 'md-heading level-' + heading[1].length :
+      quote ? 'md-quote' : list ? 'md-list' : 'md-line';
+    if (list) appendStyledText(block, /^\d/.test(list[2]) ? list[2] + ' ' : '• ');
+    appendMarkdownInline(block, heading ? heading[2] : quote ? quote[1] : list ? list[3] : line);
+    host.appendChild(block);
+  }
+  if (code) { code.textContent = codeLines.join('\n'); host.appendChild(code); }
+}
+
+/** 把一条消息正文画出来：普通文字 / @高亮 / 行内图片 / 行内文件卡片。 */
+function renderRichBody(host, text) {
+  host.textContent = '';
+  text = text || '';
+  let last = 0, m;
+  FILE_MARK_RE.lastIndex = 0;
+  while ((m = FILE_MARK_RE.exec(text))) {
+    if (m.index > last) appendMarkdownText(host, text.slice(last, m.index));
+    const id = m[1];
+    let name = id;
+    try { if (m[2]) name = decodeURIComponent(m[2]); } catch (e) { name = m[2] || id; }
+    if (IMG_NAME_RE.test(name) || IMG_NAME_RE.test(id)) {
+      const img = document.createElement('img');
+      img.className = 'inline-img';
+      wireImage(img, id);
+      img.alt = '';
+      img.title = name + '（点开看大图）';
+      img.addEventListener('click', () => window.open(img.src, '_blank'));
+      host.appendChild(img);
+    } else {
+      const a = document.createElement('a');
+      a.className = 'inline-file';
+      prepareFileLink(a, id, name);
+      a.textContent = '📎 ' + name;
+      host.appendChild(a);
+    }
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) appendMarkdownText(host, text.slice(last));
+}
+
+/** 一条消息 = 气泡（头像区不画，昵称+时间在气泡里）。 */
+function appendMessage(msg) {
+  const d = document.createElement('div');
+  d.className = 'row msg' + (msg.own ? ' own' : '') + (msg.atMe ? ' mention' : '');
+  const meta = document.createElement('div');
+  meta.className = 'meta';
+  const avatar = document.createElement('span');
+  avatar.className = 'avatar';
+  avatar.textContent = (msg.nick || '?').trim().slice(0, 1).toUpperCase();
+  avatar.setAttribute('aria-hidden', 'true');
+  const n = document.createElement('span');
+  n.className = 'nick';
+  n.textContent = msg.nick;
+  const t = document.createElement('span');
+  t.className = 'time';
+  t.textContent = msg.time;
+  meta.appendChild(avatar);
+  meta.appendChild(n);
+  meta.appendChild(t);
+  const body = document.createElement('div');
+  body.className = 'body';
+  renderRichBody(body, msg.text);
+  d.appendChild(meta);
+  d.appendChild(body);
+  logEl.appendChild(d);
+  logEl.scrollTop = logEl.scrollHeight;
+  return d;
+}
+
+/** 从 "📎 文件 名字 (1.2 MB)" 这种描述里拆出文件名和大小。 */
+function parseOfferText(text) {
+  let s = String(text || '').replace(/^\[[^\]]*\]\s*/, '');   // 去掉 "[房间名] " 前缀
+  s = s.replace(/^🎤\s*语音\s*/, '').replace(/^📎\s*文件\s*/, '');
+  const m = /^(.*?)\s*\(([^)]+)\)\s*$/.exec(s);
+  if (m) return { name: m[1], size: m[2] };
+  return { name: s, size: '' };
+}
+
+/**
+ * 附件消息：和客户端一样 —— 图片直接显示（点开大图），其它显示文件卡片，
+ * 整张卡片点一下就下载。
+ */
+function appendFileOffer(id, isVoice, text, nick) {
+  const info = parseOfferText(text);
+  const mine = (window.__MINE__ && nick && nick === window.__MINE__);
+  const isImage = !isVoice && /\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(info.name);
+  const d = document.createElement('div');
+  d.className = 'row msg' + (mine ? ' own' : '');
+  const meta = document.createElement('div');
+  meta.className = 'meta';
+  const n = document.createElement('span');
+  n.className = 'nick';
+  n.textContent = nick || '';
+  meta.appendChild(n);
+  const body = document.createElement('div');
+  body.className = 'body';
+  if (isVoice) {
+    const a = document.createElement('a');
+    a.className = 'filecard';
+    a.href = '#';
+    const ico = document.createElement('div'); ico.className = 'ico'; ico.textContent = '🎤';
+    const wrap = document.createElement('div');
+    const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = '语音消息';
+    const sz = document.createElement('div'); sz.className = 'sz';
+    sz.textContent = (info.size ? info.size + ' · ' : '') + '点击播放';
+    wrap.appendChild(nm); wrap.appendChild(sz);
+    a.appendChild(ico); a.appendChild(wrap);
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      pendingPlay = id;
+      send('INPUT\t/get ' + id);
+    });
+    body.appendChild(a);
+  } else if (isImage) {
+    const img = document.createElement('img');
+    img.className = 'inline-img';
+    wireImage(img, id);
+    img.alt = '';
+    img.title = info.name + '（点开看大图）';
+    img.addEventListener('click', () => window.open(img.src, '_blank'));
+    body.appendChild(img);
+    // 图片就长在气泡里，不再额外挂一行"下载"链接 —— 点图看大图、右键可另存
+  } else {
+    const a = document.createElement('a');
+    a.className = 'filecard';
+    prepareFileLink(a, id, info.name);
+    a.target = '_blank';
+    a.rel = 'noopener';
+    const ico = document.createElement('div'); ico.className = 'ico'; ico.textContent = '📎';
+    const wrap = document.createElement('div');
+    const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = info.name;
+    const sz = document.createElement('div'); sz.className = 'sz';
+    sz.textContent = (info.size ? info.size + ' · ' : '') + '点击下载';
+    wrap.appendChild(nm); wrap.appendChild(sz);
+    a.appendChild(ico); a.appendChild(wrap);
+    body.appendChild(a);
+  }
+  d.appendChild(meta);
+  d.appendChild(body);
+  logEl.appendChild(d);
+  logEl.scrollTop = logEl.scrollHeight;
+  return d;
+}
+function setState(text, on) {
+  stateEl.textContent = text;
+  stateEl.className = on ? 'on' : '';
+}
+function send(line) { if (ws && ws.readyState === 1) ws.send(line); }
+
+// ---- 连接：手动登录和自动登录共用这一个函数 ----
+let credentials = null;      // 有值 = 断开后要自动重连
+let reconnectDelay = 2000;
+let loggedIn = false;        // 服务端确认过「已登录」
+
+// 改密码时记下的新密码：等服务端回「密码已修改」再写进 localStorage。
+// 提前写不行 —— 服务器可能因为密码太短/参数不对而拒绝，那样记住的密码就和
+// 真实密码不一致，下次自动登录又是一次"口令不对"。
+let pendingNewPass = '';
+function notePasswordChange(text) {
+  const m = /^\/(?:cp|changepassword)\s+(\S+)\s*$/i.exec(text || '');
+  if (m) pendingNewPass = m[1];
+}
+
+/**
+ * 登录阶段被服务器拒了（密码错/没有这个人/已被封/登太多次）。
+ *
+ * 必须**停掉自动重连**：记住的密码已经不对了，再拿同一份去试只会
+ * 「密码错误 → 断开 → 2 秒后重连 → 密码错误」无限循环，用户看到的是一屏红字，
+ * 连输入新密码的机会都没有（实测就是这么卡住的）。
+ *
+ * 密码被拒时顺手把 localStorage 里那份密码清掉（保留用户名），这样下次打开
+ * 页面不会又拿旧的自动登一遍。
+ */
+function onLoginRejected(text) {
+  if (loggedIn) return false;  // 登录之后的 ERROR 是指令报错，和密码无关
+  const credentialRejected = text.indexOf('密码错误') >= 0 ||
+                             text.indexOf('用户名不存在') >= 0 ||
+                             text.indexOf('用户名已存在') >= 0;
+  credentials = null;
+  if (credentialRejected) {
+    try {
+      localStorage.removeItem('dchat_login');
+    } catch (e) { /* 隐私模式忽略 */ }
+    add('err', '登录信息被拒绝，请重新输入密码');
+  }
+  // 这条连接已经是死的（登录没通过），直接关掉并摘掉所有回调：
+  // 不关的话用户重新输入密码时会开出第二条连接，旧那条的帧还会继续往同一个
+  // 日志区里写，看起来像两个人在说话。
+  if (ws) {
+    ws.onopen = null; ws.onmessage = null; ws.onclose = null; ws.onerror = null;
+    try { ws.close(); } catch (e) { /* 已经关了 */ }
+    ws = null;
+  }
+  document.getElementById('login').style.display = '';
+  setState('未登录', false);
+  return true;
+}
+
+// ---- 文件收发进度：整个下载只占一行，原地更新 ----
+let fileProgressRow = null;
+
+/** 从路径里取文件名（网关的落盘路径用 / 分隔，桌面端传来的可能带 \）。 */
+function fileNameOf(path) {
+  if (!path) return '';
+  const i = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  return i >= 0 ? path.slice(i + 1) : path;
+}
+
+/**
+ * "接收 名字 42%" 这种进度：原地更新同一行，返回 true。
+ *
+ * 以前每条进度都新加一行 —— 一个 10 MB 的附件就是一百行"接收 xxx 18%"，
+ * 把聊天记录冲得看不见（实测截图就是这样）。进度这种东西只需要"现在到哪了"。
+ */
+function showFileProgress(text) {
+  const m = /^接收 (.+?) (\d+)%$/.exec(text || '');
+  if (!m) return false;
+  if (!fileProgressRow) {
+    fileProgressRow = document.createElement('div');
+    fileProgressRow.className = 'row sys';
+    logEl.appendChild(fileProgressRow);
+  }
+  fileProgressRow.textContent = '⬇ 正在接收 ' + m[1] + ' … ' + m[2] + '%';
+  logEl.scrollTop = logEl.scrollHeight;
+  return true;
+}
+
+/**
+ * 下载收尾：把那一行换成结果。返回还需要另外显示的文本（空 = 已经处理完）。
+ * 成功时 FILE 帧还会加一条下载链接，所以这里只说"下载完成"。
+ */
+function finishFileProgress(text) {
+  if (!fileProgressRow) return '';
+  const row = fileProgressRow;
+  fileProgressRow = null;
+  if (text && text.indexOf('已保存') >= 0) {
+    row.textContent = '✅ 下载完成';
+    return '';
+  }
+  row.remove();
+  return (text && text.indexOf('❌') >= 0) ? text : '';
+}
+
+function connect(host, user, pass, reg) {
+  document.getElementById('login').style.display = 'none';
+  setState('连接中…', false);
+  loggedIn = false;  // 每次连接都是一次新的登录：重连后要重新等「已登录」
+  const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+  ws = new WebSocket(proto + location.host + '/ws');
+  ws.onopen = () => {
+    reconnectDelay = 2000;  // 连上了就把退避重置
+    setState('已连接', true);
+    send('LOGIN\t' + user + '\t' + pass + '\t' + (reg ? '1' : '0'));
+  };
+  ws.onmessage = (ev) => {
+    const f = ev.data.split('\t');
+    switch (f[0]) {
+      case 'SAY': {
+        appendMessage({nick: f[1], time: f[2], text: f[3],
+                       own: f[4] === '1', atMe: f[5] === '1'});
+        break;
+      }
+      // ---- 左侧会话选择器：网关每秒比对一次，变了才推 ----
+      case 'ROOMS':   roomBuf = []; currentRoom = f[2] || ''; break;
+      case 'ROOM':    roomBuf.push(f); break;
+      case 'ROOMS_END': renderRooms(); break;
+      // 切房清屏：网关在 /open 时发这个，避免上一个房间的消息留在屏幕上
+      case 'CLEAR':
+        logEl.innerHTML = '';
+        requestAnimationFrame(() => document.querySelector('.conversation').classList.remove('switching'));
+        break;
+      // op 登录后收到 60 秒一次性票据，交给服务端兑换 HttpOnly Cookie。
+      case 'ADMINSTATE':
+        if (f[1] === '1' && f[2]) {
+          fetch('/admin/session', {
+            method: 'POST',
+            headers: {'Content-Type':'application/x-www-form-urlencoded'},
+            body: 'ticket=' + encodeURIComponent(f[2])
+          }).then(r => {
+            document.getElementById('adminlink').style.display = r.ok ? 'flex' : 'none';
+          }).catch(() => { document.getElementById('adminlink').style.display = 'none'; });
+        } else {
+          fetch('/admin/logout', {method:'POST'}).catch(() => {});
+          document.getElementById('adminlink').style.display = 'none';
+        }
+        break;
+      case 'SYS': {
+        // 上传完成时，服务端只会给**上传者自己**发这条提示（附件卡片推给的是房间里
+        // 其他成员），所以这次上传的附件号要在这儿认领，交回给 submit 等的 Promise。
+        // 附件过期/服务端清掉了：把等这张图的占位换成一句灰字
+        const failedGet = /附件下载失败：([A-Za-z0-9_-]+)/.exec(f[1] || '');
+        if (failedGet) failImages(failedGet[1], '图片已过期');
+        if (uploadWaiters.length) {
+          // 两种提示都要认：文件已上传（id=F7），可以 /get F7 下载 和
+          // 📎 文件 xxx (15.7 KB) id=F7 （/get F7 下载）
+          const notice = f[1] || '';
+          const hit = (notice.indexOf('文件') >= 0 || notice.indexOf('附件') >= 0)
+            ? /id=([A-Za-z0-9_-]+)/.exec(notice) : null;
+          if (hit) {
+            const waiter = uploadWaiters.shift();
+            if (waiter) waiter.fin(hit[1]);
+          }
+        }
+        // 改密码成功：把本机记住的密码换成新的。
+        // 不换的话下次自动登录会拿旧密码去登，用户看到的只是「口令不对」，
+        // 完全想不到是自己刚才改过密码。没记过新密码（比如在别的客户端改的）
+        // 就退回老办法：把记住的账号清掉，至少不会一直自动登录失败。
+        if (f[1] && f[1].indexOf('密码已修改') >= 0) {
+          try {
+            if (pendingNewPass) {
+              // 断开重连用内存里的那份，自动登录用 localStorage 里的那份，两份都要换
+              if (credentials) credentials.pass = pendingNewPass;
+              localStorage.removeItem('dchat_login');
+              add('sys', '当前连接的密码已更新');
+              pendingNewPass = '';
+            } else {
+              localStorage.removeItem('dchat_login');
+            }
+          } catch (e) { /* 隐私模式忽略 */ }
+        }
+        add('sys', f[1]);
+        break;
+      }
+      case 'ERROR':
+        add('err', f[1]);
+        pendingNewPass = '';
+        onLoginRejected(f[1]);  // 登录阶段的拒绝要停掉自动重连（否则无限重试）
+        break;
+      case 'INFO': {
+        // 下载进度（"接收 名字 42%"）以前是每条 INFO 加一行 —— 一个 10 MB 的附件
+        // 就是一百行"接收 xxx 18%"，把聊天记录冲得看不见。改成**同一行原地更新**，
+        // 下完就把它换成最终结果。
+        if (showFileProgress(f[1])) break;
+        const finalText = finishFileProgress(f[1]);
+        if (finalText) { add('sys', finalText); break; }
+        add('sys', f[1]);
+        break;
+      }
+      case 'FILE': {
+        if (f[3]) {
+          fileTickets.set(f[1], f[3]);
+          const ticket = f[3];
+          setTimeout(() => {
+            if (fileTickets.get(f[1]) === ticket) fileTickets.delete(f[1]);
+          }, 9 * 60 * 1000);
+        }
+        const imageReady = revealImages(f[1]);
+        const voiceReady = window.__EXTRA_FRAME__ && window.__EXTRA_FRAME__(f);
+        const pending = pendingFileLinks.get(f[1]);
+        if (pending) {
+          pendingFileLinks.delete(f[1]);
+          downloadFile(f[1], pending);
+          break;
+        }
+        finishFileProgress('');
+        // 这是在等预览图的附件：把图片点亮就收工，别再多插一行下载链接
+        //（以前这里无条件插链接，图片那条链路其实一直没等到"文件已就绪"的信号）
+        if (imageReady || voiceReady) break;
+        const d = document.createElement('div');
+        d.className = 'row sys';
+        const a = document.createElement('a');
+        const name = fileNameOf(f[2]) || f[1];
+        prepareFileLink(a, f[1], name);
+        // 链接上写**原始文件名**（f[2] 是网关本机的落盘路径，取最后一段），
+        // 不再显示附件 id —— 用户要看的是"这是什么文件"。
+        a.textContent = '⬇ ' + name + '（点这里下载）';
+        d.appendChild(a);
+        logEl.appendChild(d); logEl.scrollTop = logEl.scrollHeight;
+        break;
+      }
+      case 'STATE':
+        setState(f[1] + (f[2] ? '　' + f[2] : ''), f[1] === '已登录');
+        loggedIn = (f[1] === '已登录');
+        if (loggedIn) {
+          window.__MINE__ = f[2] || '';   // 记下自己的昵称，在线名单里要标「这是我」
+          document.getElementById('profileName').textContent = window.__MINE__;
+          profileTriggerEl.textContent = (window.__MINE__ || 'D').slice(0, 1).toUpperCase();
+          setComposerEnabled(true); sendEl.disabled = false; pickEl.disabled = false;
+          document.getElementById('mdPick').disabled = false;
+          const micEl = document.getElementById('mic');
+          if (micEl) micEl.disabled = false;
+          inputEl.focus();
+          // `/房间名` 进来的：登录成功后自动切到那个房间。
+          // 断线重连后要再走一遍——服务端那边是个全新会话，房间是空的。
+          // 房间列表可能还没到，交给 tryOpenPending 等它
+          if (wantRoom) pendingOpenRoom = wantRoom;
+          tryOpenPending();
+        }
+        break;
+      // 房间面板 / 语音 / 指令面板的帧交给第二个 script（它挂在这个钩子上）
+      default: if (window.__EXTRA_FRAME__) window.__EXTRA_FRAME__(f); break;
+    }
+  };
+  ws.onclose = () => {
+    setState('已断开', false);
+    fileTickets.clear();
+    pendingFileLinks.clear();
+    for (const url of fileObjectUrls.values()) URL.revokeObjectURL(url);
+    fileObjectUrls.clear();
+    setComposerEnabled(false); sendEl.disabled = true; pickEl.disabled = true;
+    document.getElementById('mdPick').disabled = true;
+    // 断线时把"等附件号"的等待全部放掉：否则 submit() 会空等 25 秒，
+    // 用户看到的就是"按了发送什么也没发生"。
+    while (uploadWaiters.length) {
+      const waiter = uploadWaiters.shift();
+      if (waiter) waiter.fin(null);
+    }
+    imageBusy = false;
+    imageQueue.length = 0;
+    // **自动重连**：只要还留着账号就退避重试（2s→4s→8s…最多 30s）。
+    // 以前没有这一步，网络一抖就得手动刷新页面。
+    // 注意 credentials 在登录被拒时已经被清成 null —— 那种情况不该重连。
+    if (credentials) {
+      const seconds = Math.round(reconnectDelay / 1000);
+      add('sys', '连接断开，' + seconds + ' 秒后自动重连…');
+      setTimeout(() => connect(credentials.host, credentials.user, credentials.pass, false),
+                 reconnectDelay);
+      reconnectDelay = Math.min(reconnectDelay * 2, 30000);
+    }
+  };
+  ws.onerror = () => add('err', '连接出错');
+}
+
+/** 上游地址由网关配置；此值仅用于页面提示。 */
+function defaultServer() {
+  return '本站网关';
+}
+
+document.getElementById('loginForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const host = defaultServer();
+  const user = document.getElementById('user').value;
+  const pass = document.getElementById('pass').value;
+  const reg = document.getElementById('reg').checked;
+  credentials = {host: host, user: user, pass: pass, reg: false};
+  // 只保留昵称；清理旧版保存的密码。
+  try {
+    localStorage.setItem('dchat_last', JSON.stringify({host: host, user: user}));
+    localStorage.removeItem('dchat_login');
+  } catch (err) { /* 隐私模式下 localStorage 会抛异常，忽略即可 */ }
+  add('sys', '正在连接 ' + host + ' …');
+  connect(host, user, pass, reg);
+});
+
+// 打开页面时恢复昵称，但密码必须重新输入。
+(function autoLogin() {
+  let last = null;
+  try {
+    last = JSON.parse(localStorage.getItem('dchat_last') || 'null');
+    localStorage.removeItem('dchat_login');
+  } catch (e) { last = null; }
+  // 上游地址始终由网关统一配置。
+  const hostInput = document.getElementById('host');
+  hostInput.value = defaultServer();
+  // 昵称：记住过就填好。
+  const userInput = document.getElementById('user');
+  if (last && last.user) userInput.value = last.user;
+  if (userInput.value) document.getElementById('pass').focus();
+})();
+
+/**
+ * 把输入框里的内容读成一条消息文本。
+ *
+ * 输入框是 contenteditable：文字是文本节点，图片/文件是**不可编辑的小卡片**
+ * （contenteditable=false，退格键能整块删掉），这里把它们还原成 `[[file:ID|名字]]`
+ * 标记 —— 渲染消息时又变回图片/文件卡片。
+ */
+function composerText() {
+  const parts = [];
+  const walk = (node) => {
+    if (node.nodeType === 3) { parts.push(node.textContent); return; }   // 文本节点
+    if (node.nodeType !== 1) return;
+    if (node.classList && node.classList.contains('chip')) {
+      const prefix = node.dataset.key ? ('staged:' + node.dataset.key) : node.dataset.id;
+      parts.push('[[file:' + prefix + '|' + encodeURIComponent(node.dataset.name) + ']]');
+      return;
+    }
+    if (node.tagName === 'BR') { parts.push('\n'); return; }
+    const block = node.tagName === 'DIV' || node.tagName === 'P';
+    if (block && parts.length) parts.push('\n');
+    node.childNodes.forEach(walk);
+  };
+  inputEl.childNodes.forEach(walk);
+  return parts.join('').replace(/\u00a0/g, ' ').trim();
+}
+
+function clearComposer() { inputEl.innerHTML = ''; }
+
+/** 输入框能不能用（contenteditable 用开关，不是 disabled 属性）。 */
+function setComposerEnabled(on) {
+  inputEl.setAttribute('contenteditable', on ? 'true' : 'false');
+  inputEl.classList.toggle('off', !on);
+}
+
+let sending = false;
+
+/**
+ * 发送：附件**到这里才上传**（放进输入框时只是暂存），拿到附件号后
+ * 把消息里的占位标记换成真实 id，再把整条消息发出去。
+ */
+async function submit() {
+  if (sending) return;
+  const raw = composerText();
+  if (!raw) return;
+  let text = raw;
+  const tokens = [...raw.matchAll(/\[\[file:staged:([A-Za-z0-9]+)\|([^\]]*)\]\]/g)];
+  if (tokens.length) {
+    sending = true;
+    try {
+      for (const token of tokens) {
+        const info = stagedFiles.get(token[1]);
+        if (!info) { text = text.replace(token[0], ''); continue; }
+        const id = await uploadStaged(info);
+        if (!id) {
+          add('err', '上传失败：' + info.name + '，这条消息没有发出去');
+          return;
+        }
+        text = text.replace(token[0], '[[file:' + id + '|' + token[2] + ']]');
+        stagedFiles.delete(token[1]);
+      }
+    } finally {
+      sending = false;
+    }
+    text = text.trim();
+    if (!text) return;
+  }
+  // 在聊天框里直接敲 /cp <新密码>：和「账号」页签走同一条路 —— 先记下新密码，
+  // 等服务端回「密码已修改」再把本机记住的那一份换掉。
+  notePasswordChange(text);
+  send('INPUT\t' + text);
+  clearComposer();
+}
+const roomsEl = document.getElementById('rooms');
+const roomItemsEl = document.getElementById('roomItems');
+const whereEl = document.getElementById('where');
+const contextPanelEl = document.getElementById('contextPanel');
+const contextToggleEl = document.getElementById('contextToggle');
+contextToggleEl.addEventListener('click', () => {
+  contextPanelEl.hidden = !contextPanelEl.hidden;
+  contextToggleEl.setAttribute('aria-expanded', contextPanelEl.hidden ? 'false' : 'true');
+  if (!contextPanelEl.hidden && loggedIn) send('MEMBERS');
+});
+document.getElementById('refreshMembers').addEventListener('click', () => {
+  if (loggedIn) send('MEMBERS');
+});
+
+/** 把一批 ROOM 行画成左侧列表。点一下就切会话（等价于 /open <id>）。 */
+function renderRooms() {
+  roomItemsEl.innerHTML = '';
+  let currentName = '';
+  for (const f of roomBuf) {
+    // ROOM \t id \t kind \t 名字 \t 成员数 \t 最大人数 \t 我的角色
+    const id = f[1], kind = f[2], name = f[3], members = f[4], max = f[5], role = f[6];
+    const row = document.createElement('div');
+    row.className = 'room' + (id === currentRoom ? ' on' : '');
+    row.dataset.roomId = id;
+    row.setAttribute('role', 'button');
+    row.setAttribute('tabindex', '0');
+    row.setAttribute('aria-current', id === currentRoom ? 'page' : 'false');
+    const nm = document.createElement('span');
+    nm.className = 'nm';
+    nm.textContent = name || id;
+    const sub = document.createElement('span');
+    sub.className = 'sub';
+    sub.textContent = (kind === 'hall' ? '大厅' : members + '/' + max + ' 人') +
+                      (role && role !== 'member' ? '　' + role : '');
+    row.append(nm, sub);
+    const openRoom = () => {
+      if (id !== currentRoom) goRoom(id, true);  // 让地址栏变成 /room/<id>，可收藏可分享
+      document.body.classList.remove('drawer');  // 手机上选完自动收起
+      document.getElementById('menu').setAttribute('aria-expanded', 'false');
+    };
+    row.addEventListener('click', openRoom);
+    row.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRoom(); }
+    });
+    roomItemsEl.appendChild(row);
+    if (id === currentRoom) currentName = name || id;
+  }
+  whereEl.textContent = currentName || '选择会话';
+  if (!contextPanelEl.hidden && currentRoom === wantRoom) send('MEMBERS');
+  // 列表到了：这时候 /open 才有东西可查
+  tryOpenPending();
+  // 从首页进来（地址里没房间）时，等网关告诉我们当前在哪个会话，
+  // 再把「房间设置」入口显出来——不然那个链接永远是隐藏的。
+  if (!wantRoom && currentRoom) {
+    wantRoom = currentRoom;
+    syncRoomLink();
+  }
+}
+
+// 手机上的 ☰：展开/收起会话抽屉
+document.getElementById('menu').addEventListener('click', () => {
+  document.body.classList.toggle('drawer');
+  document.getElementById('menu').setAttribute('aria-expanded', document.body.classList.contains('drawer') ? 'true' : 'false');
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !profileMenuEl.hidden) {
+    closeProfile(); profileTriggerEl.focus(); return;
+  }
+  if (e.key === 'Escape' && document.body.classList.contains('drawer')) {
+    document.body.classList.remove('drawer');
+    document.getElementById('menu').setAttribute('aria-expanded', 'false');
+    document.getElementById('menu').focus();
+  }
+  if (e.key === 'Escape' && !contextPanelEl.hidden) {
+    contextPanelEl.hidden = true;
+    contextToggleEl.setAttribute('aria-expanded', 'false');
+    contextToggleEl.focus();
+  }
+  if (e.key === 'Escape' && !commandPaletteEl.hidden) { closeCommands(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    if (commandPaletteEl.hidden) openCommands(); else closeCommands();
+  }
+});
+
+sendEl.addEventListener('click', submit);
+// Enter 发送，Shift+Enter 换行（输入框是 contenteditable，不拦的话回车会插 <div>）
+inputEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    submit();
+  }
+});
+// 粘贴：文件/截图走上传；纯文字按纯文本插进来（别把网页格式带进消息）
+inputEl.addEventListener('paste', (e) => {
+  if (!e.clipboardData) return;
+  const files = [...(e.clipboardData.items || [])]
+    .filter((it) => it.kind === 'file')
+    .map((it) => it.getAsFile())
+    .filter(Boolean);
+  if (files.length) {
+    // 页面底下还有一个 document 级的 paste 监听（整页粘贴用）。不 stopPropagation
+    // 的话同一张图会被上传两次 —— 用户看到的就是"传图片之后一堆解码失败"。
+    e.preventDefault();
+    e.stopPropagation();
+    for (const f of files) stageFile(f);
+    return;
+  }
+  const text = e.clipboardData.getData('text/plain');
+  if (text) {
+    e.preventDefault();
+    document.execCommand('insertText', false, text);
+  }
+});
+
+// 发文件：读成 Base64 一帧发过去。网关那边解码写临时文件再走 /send。
+// 上限由 chatrule 的 webuploadmb 决定（以前是写死的 8 MB）——
+// 网页版是把整个文件塞进一帧 WebSocket，所以它和桌面端的 documentsize 分开。
+// （桌面端没这个限制，它直接读盘分块发）。
+const pickEl = document.getElementById('pick');
+const fileEl = document.getElementById('file');
+
+/** 等服务器回附件号的挂起上传（FIFO）。上传改成"按发送才上传"之后，
+ *  这里等的是 submit 里那次上传的结果。 */
+let uploadWaiters = [];
+
+/** 已放进输入框、但还没上传的附件：key -> {file, name}。 */
+const stagedFiles = new Map();
+let stageSeq = 0;
+
+/**
+ * 把文件先"放进输入框"（不发送）。图片用 object URL 直接预览 ——
+ * 不经过服务器，所以不会有裂图；文件名只在悬停提示里出现。
+ */
+function stageFile(f) {
+  if (!f) return;
+  if (f.size > UPLOAD_MB * 1024 * 1024) {
+    add('err', '网页版单文件上限 ' + UPLOAD_MB + ' MB（服务器设置），更大的文件请用桌面客户端');
+    return;
+  }
+  const key = 'L' + (++stageSeq);
+  const name = f.name || 'file';
+  stagedFiles.set(key, { file: f, name: name });
+  const chip = document.createElement('span');
+  chip.className = 'chip';
+  chip.contentEditable = 'false';
+  chip.dataset.key = key;
+  chip.dataset.name = name;
+  chip.title = name + '（退格键可以删掉）';
+  if (/^image\//.test(f.type || '') || /\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(name)) {
+    const img = document.createElement('img');
+    img.src = URL.createObjectURL(f);
+    img.alt = '';
+    chip.appendChild(img);
+  } else {
+    const ico = document.createElement('span');
+    ico.className = 'ico';
+    ico.textContent = '📎';
+    chip.appendChild(ico);
+  }
+  inputEl.appendChild(chip);
+  inputEl.appendChild(document.createTextNode('\u00a0'));
+  caretToEnd();
+  add('sys', '已放入附件，按发送时才上传');
+}
+
+/** 真正把暂存的附件发给服务器，等它回附件号（id）。 */
+function uploadStaged(info) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const waiter = { name: info.name, fin: (id) => { if (!settled) { settled = true; resolve(id); } } };
+    uploadWaiters.push(waiter);
+    setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      const at = uploadWaiters.indexOf(waiter);
+      if (at >= 0) uploadWaiters.splice(at, 1);
+      resolve(null);
+    }, 25000);
+    const reader = new FileReader();
+    reader.onload = () => {
+      send('UPLOAD\t' + info.name + '\t' + (String(reader.result).split(',')[1] || ''));
+    };
+    reader.onerror = () => waiter.fin(null);
+    reader.readAsDataURL(info.file);
+  });
+}
+
+/** 在输入框光标处插入一段文字（附件标记就是这么进去的）。 */
+function insertAtCaret(text) {
+  const el = inputEl;
+  const start = (el.selectionStart === null || el.selectionStart === undefined)
+    ? el.value.length : el.selectionStart;
+  const end = (el.selectionEnd === null || el.selectionEnd === undefined) ? start : el.selectionEnd;
+  el.value = el.value.slice(0, start) + text + el.value.slice(end);
+  const pos = start + text.length;
+  el.focus();
+  try { el.setSelectionRange(pos, pos); } catch (e) { /* 老浏览器忽略 */ }
+}
+
+/** 把光标挪到可编辑区末尾。 */
+function caretToEnd() {
+  inputEl.focus();
+  const range = document.createRange();
+  range.selectNodeContents(inputEl);
+  range.collapse(false);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
+/** 在光标处插入一个节点（附件卡片）。 */
+function insertNodeAtCaret(node) {
+  inputEl.focus();
+  const sel = window.getSelection();
+  let range;
+  if (sel && sel.rangeCount && inputEl.contains(sel.anchorNode)) {
+    range = sel.getRangeAt(0);
+    range.deleteContents();
+  } else {
+    range = document.createRange();
+    range.selectNodeContents(inputEl);
+    range.collapse(false);
+  }
+  range.insertNode(node);
+  // 卡片后面留一个可编辑的空位，否则光标会贴在卡片上不好继续打字
+  const space = document.createTextNode('\u00a0');
+  node.parentNode.insertBefore(space, node.nextSibling);
+  range.setStartAfter(space);
+  range.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
+/**
+ * 往输入框里放一个附件卡片：图片显示缩略图，其它显示 📎 + 名字。
+ * 卡片是 contenteditable=false，所以**退格键能整块删掉**。
+ */
+function insertAttachmentChip(id, name) {
+  const chip = document.createElement('span');
+  chip.className = 'chip';
+  chip.contentEditable = 'false';
+  chip.dataset.id = id;
+  chip.dataset.name = name;
+  chip.title = name + '（退格键可以删掉）';
+  if (/\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(name)) {
+    const img = document.createElement('img');
+    wireImage(img, id);
+    img.alt = '';
+    chip.appendChild(img);
+  } else {
+    const ico = document.createElement('span');
+    ico.textContent = '📎';
+    chip.appendChild(ico);
+  }
+  const label = document.createElement('span');
+  label.className = 'nm';
+  label.textContent = name;
+  chip.appendChild(label);
+  // 直接接到输入框末尾：比"按光标插入"稳 —— 光标在别处（甚至没聚焦）也不会把卡片塞丢
+  inputEl.appendChild(chip);
+  inputEl.appendChild(document.createTextNode('\u00a0'));
+  caretToEnd();
+}
+
+pickEl.addEventListener('click', () => fileEl.click());
+fileEl.addEventListener('change', () => {
+  for (const f of fileEl.files) stageFile(f);
+  fileEl.value = '';
+});
+const mdPickEl = document.getElementById('mdPick');
+const markdownFileEl = document.getElementById('markdownFile');
+mdPickEl.addEventListener('click', () => markdownFileEl.click());
+markdownFileEl.addEventListener('change', async () => {
+  const file = markdownFileEl.files && markdownFileEl.files[0];
+  markdownFileEl.value = '';
+  if (!file) return;
+  if (!/\.(md|markdown)$/i.test(file.name)) { add('err', '请选择 .md 或 .markdown 文件'); return; }
+  if (file.size > 64 * 1024) { add('err', 'Markdown 文件超过 64 KB，不能作为单条消息发送'); return; }
+  if (!loggedIn || !ws || ws.readyState !== WebSocket.OPEN) { add('err', '连接断开，文件尚未发送'); return; }
+  try {
+    const content = (await file.text()).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
+    if (!content || content.includes('\0')) { add('err', 'Markdown 文件为空或包含无效字符'); return; }
+    if (!loggedIn || !ws || ws.readyState !== WebSocket.OPEN) { add('err', '连接断开，文件尚未发送'); return; }
+    send('TEXT\t' + content);
+    add('sys', '已提交 Markdown 文件「' + file.name + '」，等待服务器确认');
+  } catch (error) { add('err', '读取 Markdown 文件失败'); }
+});
+
+// ---- 拖拽：文件拖进窗口任何地方都收 ----
+let dragDepth = 0;
+document.addEventListener('dragenter', (e) => {
+  if (!e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return;
+  e.preventDefault();
+  dragDepth++;
+  document.body.classList.add('dragging');
+});
+document.addEventListener('dragover', (e) => {
+  if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault();
+});
+document.addEventListener('dragleave', (e) => {
+  if (!dragDepth) return;
+  dragDepth--;
+  if (dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragging'); }
+});
+document.addEventListener('drop', (e) => {
+  if (!e.dataTransfer) return;
+  const files = [...(e.dataTransfer.files || [])];
+  if (!files.length) return;
+  e.preventDefault();
+  dragDepth = 0;
+  document.body.classList.remove('dragging');
+  for (const f of files) stageFile(f);
+});
+
+// ---- 粘贴：截图/图片直接粘进输入框 ----
+document.addEventListener('paste', (e) => {
+  if (!e.clipboardData) return;
+  const files = [...(e.clipboardData.items || [])]
+    .filter((it) => it.kind === 'file')
+    .map((it) => it.getAsFile())
+    .filter(Boolean);
+  if (!files.length) return;      // 纯文字照旧粘
+  e.preventDefault();
+  for (const f of files) stageFile(f);
+});

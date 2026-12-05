@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cctype>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -54,7 +55,9 @@
 #include "file_transfer.h"
 #include "protocol.h"
 #include "render.h"
+#include "room.h"
 #include "ui_page.h"
+#include "web_assets.h"
 
 namespace dchat {
 namespace dshbot {
@@ -315,7 +318,7 @@ private:
     HttpResponse HandleHttp(const HttpRequest& request);
     std::string StateJson(const UiSession& session, const std::string& room);
     HttpResponse HandleSave(const std::string& body, const UiSession& session);
-    HttpResponse HandleLogin(const std::string& body);
+    HttpResponse HandleLogin(const std::string& body, bool secureCookie);
     /** 从 Cookie 里取会话 token。 */
     std::string CookieToken(const HttpRequest& request) const;
     bool LoadSession(const HttpRequest& request, UiSession* out);
@@ -987,7 +990,7 @@ void Bot::HandleChat(const std::string& room, const std::string& nick, const std
             // 只要它还在出聊天行，就还在回放。等它安静够久，下一条就是实时的。
             historyQuietUntil_ = now + std::chrono::milliseconds(Cfg()->historySettleMs);
             ++droppedHistory_;
-            log_.Debug("静默期内丢掉一条回放消息（" + nick + "）：" + UnescapeText(rawText));
+            log_.Debug("静默期内丢掉一条回放消息");
             return;
         }
         historyMode_ = false;
@@ -1040,7 +1043,7 @@ void Bot::HandleChat(const std::string& room, const std::string& nick, const std
         jobs_.push_back(job);
         ++jobsPending_;
     }
-    log_.Info("收到 @" + nick + "（" + room + "）：" + match.text);
+    log_.Info("收到 @" + nick + "（" + room + "）");
     jobCv_.notify_one();
 }
 
@@ -1313,7 +1316,7 @@ Bot::Attempt Bot::RunAttempt(const Job& job, const std::string& session) {
     auto onLine = [&](const std::string& line) -> bool {
         DshEvent event;
         if (!ParseDshEvent(line, &event)) {
-            log_.Debug("非事件行：" + line);
+            log_.Debug("忽略无法解析的大脑事件行");
             return true;
         }
         if (!event.sessionId.empty()) answerSession = event.sessionId;
@@ -1323,7 +1326,7 @@ Bot::Attempt Bot::RunAttempt(const Job& job, const std::string& session) {
         } else if (event.type == "final" && !event.text.empty()) {
             finalText = event.text;
         } else if (event.type == "error" && !event.error.empty()) {
-            log_.Warn("DSH 报错：" + event.error);
+            log_.Warn("DSH 返回错误事件");
         }
         return true;
     };
@@ -1379,14 +1382,12 @@ void Bot::RunJob(const Job& job) {    if (Cfg()->brain.mode == "api") {
         return;
     }
     if (!attempt.producedText) {
-        log_.Warn("大脑没有给出任何文本（退出码 " + std::to_string(attempt.exitCode) + "）：" +
-                  attempt.stderrTail.substr(0, 400));
+        log_.Warn("大脑没有给出任何文本（退出码 " + std::to_string(attempt.exitCode) + "）");
         EnqueueOut(job.generation, job.room, "（我这边出错了，没答上来）");
         return;
     }
     if (attempt.exitCode != 0) {
-        log_.Warn("大脑退出码 " + std::to_string(attempt.exitCode) + "：" +
-                  attempt.stderrTail.substr(0, 400));
+        log_.Warn("大脑退出码 " + std::to_string(attempt.exitCode));
     }
 }
 
@@ -1632,6 +1633,22 @@ HttpResponse JsonError(int status, const std::string& message) {
     return response;
 }
 
+std::string HtmlAttributeEscape(const std::string& value) {
+    std::string out;
+    out.reserve(value.size());
+    for (char ch : value) {
+        switch (ch) {
+        case '&': out += "&amp;"; break;
+        case '"': out += "&quot;"; break;
+        case '<': out += "&lt;"; break;
+        case '>': out += "&gt;"; break;
+        case '\'': out += "&#39;"; break;
+        default: out.push_back(ch); break;
+        }
+    }
+    return out;
+}
+
 }  // namespace
 
 void Bot::StartUi() {
@@ -1658,6 +1675,22 @@ HttpResponse Bot::HandleHttp(const HttpRequest& request) {
         request.headers.find("x-dchat-bot") == request.headers.end()) {
         return JsonError(403, "forbidden");
     }
+    if (request.method == "POST") {
+        const auto hostIt = request.headers.find("host");
+        const auto originIt = request.headers.find("origin");
+        if (hostIt == request.headers.end() || originIt == request.headers.end())
+            return JsonError(403, "forbidden origin");
+        std::string host = hostIt->second;
+        std::string origin = originIt->second;
+        std::transform(host.begin(), host.end(), host.begin(), [](unsigned char ch) {
+            return static_cast<char>(std::tolower(ch));
+        });
+        std::transform(origin.begin(), origin.end(), origin.begin(), [](unsigned char ch) {
+            return static_cast<char>(std::tolower(ch));
+        });
+        if (origin != "http://" + host && origin != "https://" + host)
+            return JsonError(403, "forbidden origin");
+    }
     // 网关把管理界面挂在 /bot/ 下转发过来，页面里的接口地址也写的是 /bot/api/...
     // 这里统一剥掉这层前缀，机器人自己直接访问（127.0.0.1:8731）也照样能用。
     // ⚠️ /room/<群>/bot 不能被剥（那是单群页自己的地址）。
@@ -1674,6 +1707,23 @@ HttpResponse Bot::HandleHttp(const HttpRequest& request) {
         path = path.substr(4);
     } else if (path == "/bot") {
         path = "/";
+    }
+    if (path.rfind("/assets/", 0) == 0) {
+        const dchat::web::Asset* asset = dchat::web::FindAsset(path);
+        if (!asset) return JsonError(404, "asset not found");
+        if (request.method != "GET" && request.method != "HEAD")
+            return JsonError(405, "method not allowed");
+        HttpResponse response;
+        response.contentType = std::string(asset->mime);
+        const auto conditional = request.headers.find("if-none-match");
+        if (conditional != request.headers.end() && conditional->second == asset->etag)
+            response.status = 304;
+        else
+            response.body = std::string(asset->body);
+        response.headers.push_back({"Cache-Control", "public, max-age=0, must-revalidate"});
+        response.headers.push_back({"ETag", std::string(asset->etag)});
+        response.headers.push_back({"X-Content-Type-Options", "nosniff"});
+        return response;
     }
     /** 从查询串里取一个参数（只认简单的 key=value&…，够用了）。 */
     const auto queryParam = [&query](const std::string& key) {
@@ -1700,15 +1750,10 @@ HttpResponse Bot::HandleHttp(const HttpRequest& request) {
             const std::string first = FirstManagedRoom(probe);
             HttpResponse response;
             response.contentType = "text/html; charset=utf-8";
-            if (!first.empty()) {
-                response.body = "<meta http-equiv=\"refresh\" content=\"0;url=/room/" + first +
-                                "/bot/manage\">";
-            } else {
-                response.body = "<meta charset=\"utf-8\"><body style=\"background:#0f1115;"
-                                "color:#e6e9ef;font:14px sans-serif;padding:40px\">"
-                                "没有能管理的群：先让机器人加入一个群，并在那个群里给你群主/"
-                                "群管理员，或者把昵称加进管理员名单。</body>";
-            }
+            if (!first.empty() && dchat::IsValidRoomId(first)) {
+                response.status = 303;
+                response.headers.push_back({"Location", "/room/" + first + "/bot/manage"});
+            } else response.body = kNoManagedRoomsPage;
             return response;
         }
         HttpResponse response;
@@ -1717,7 +1762,9 @@ HttpResponse Bot::HandleHttp(const HttpRequest& request) {
         return response;
     }
     if (request.method == "POST" && path == "/api/login") {
-        return HandleLogin(request.body);
+        const auto origin = request.headers.find("origin");
+        return HandleLogin(request.body, origin != request.headers.end() &&
+                                         origin->second.rfind("https://", 0) == 0);
     }
     // ---- 其余全部要登录 ----
     UiSession session;
@@ -1736,9 +1783,15 @@ HttpResponse Bot::HandleHttp(const HttpRequest& request) {
         return JsonError(401, "请先登录");
     }
     if (path == "/api/logout") {
+        if (request.method != "POST") return JsonError(405, "method not allowed");
         DropSession(request);
         HttpResponse response;
         response.body = "{\"ok\":true}";
+        const auto origin = request.headers.find("origin");
+        const bool secure = origin != request.headers.end() &&
+                            origin->second.rfind("https://", 0) == 0;
+        response.headers.push_back({"Set-Cookie", "dchatbot_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" +
+            std::string(secure ? "; Secure" : "")});
         return response;
     }
     if (request.method == "GET" && path == "/index.html") {
@@ -1746,14 +1799,10 @@ HttpResponse Bot::HandleHttp(const HttpRequest& request) {
         const std::string first = FirstManagedRoom(session);
         HttpResponse response;
         response.contentType = "text/html; charset=utf-8";
-        if (!first.empty()) {
-            response.body = "<meta http-equiv=\"refresh\" content=\"0;url=/room/" + first +
-                            "/bot/manage\">";
-        } else {
-            response.body = "<meta charset=\"utf-8\"><body style=\"background:#0f1115;"
-                            "color:#e6e9ef;font:14px sans-serif;padding:40px\">没有能管理的群。"
-                            "</body>";
-        }
+        if (!first.empty() && dchat::IsValidRoomId(first)) {
+            response.status = 303;
+            response.headers.push_back({"Location", "/room/" + first + "/bot/manage"});
+        } else response.body = kNoManagedRoomsPage;
         return response;
     }
     // 单群页面分两页（都在这个群的命名空间下）：
@@ -1764,7 +1813,7 @@ HttpResponse Bot::HandleHttp(const HttpRequest& request) {
         const std::size_t end = path.find("/bot");
         const std::string room =
             path.substr(6, end == std::string::npos ? std::string::npos : end - 6);
-        if (!room.empty() && end != std::string::npos) {
+        if (!room.empty() && end != std::string::npos && dchat::IsValidRoomId(room)) {
             const std::string sub = path.substr(end + 4);  // "" / "/manage" / "/api-key"
             std::string pageName;
             if (sub == "/manage") {
@@ -1774,22 +1823,20 @@ HttpResponse Bot::HandleHttp(const HttpRequest& request) {
             } else {
                 HttpResponse response;
                 response.contentType = "text/html; charset=utf-8";
-                response.body = "<meta http-equiv=\"refresh\" content=\"0;url=/room/" + room +
-                                "/bot/manage\">";
+                response.status = 303;
+                response.headers.push_back({"Location", "/room/" + room + "/bot/manage"});
                 return response;
             }
             HttpResponse response;
             response.contentType = "text/html; charset=utf-8";
-            // 这两个标记必须插在 <head> 里、**主脚本之前**：页面脚本一加载就会 render()，
-            // 那时还没定义的话，单群页会被当成总览页画出来。
+            // 用转义后的 data 属性传递服务端值，不生成动态内联脚本。
             std::string page = kUiPage;
             const std::size_t headAt = page.find("<head>");
             const std::string mark =
-                "<script>window.__ROOM__ = " + JsonQuote(room) +
-                ";window.__PAGE__ = " + JsonQuote(pageName) +
-                ";document.documentElement.className = 'room-mode" +
-                (pageName == "manage" ? " room-manage" : "") +
-                (session.admin ? " room-admin" : "") + "';</script>";
+                "<meta id=\"botConfig\" data-room=\"" + HtmlAttributeEscape(room) +
+                "\" data-page=\"" + pageName + "\" data-admin=\"" +
+                (session.admin ? "true" : "false") +
+                "\"><script src=\"/assets/bot/manage/bootstrap.js\"></script>";
             if (headAt != std::string::npos) {
                 page.insert(headAt + 6, mark);
             } else {
@@ -1890,7 +1937,7 @@ void Bot::DropSession(const HttpRequest& request) {
     uiSessions_.erase(token);
 }
 
-HttpResponse Bot::HandleLogin(const std::string& body) {
+HttpResponse Bot::HandleLogin(const std::string& body, bool secureCookie) {
     FlatJson input;
     std::string error;
     if (!ParseFlatJson(body, &input, &error)) return JsonError(400, error);
@@ -1917,7 +1964,7 @@ HttpResponse Bot::HandleLogin(const std::string& body) {
         VerifyDchatPassword(cfg->host, cfg->port, nick, password, 6000);
     if (!check.ok) {
         log_.Warn("管理界面登录失败：" + nick + "（" + check.error + "）");
-        return JsonError(403, check.error.empty() ? "昵称或密码不对" : check.error);
+        return JsonError(403, "账号、密码或管理权限无效");
     }
     // op 名单：和服务器同一个文件（机器人就跑在这台机器上）
     // 全局管理员名单（= 服务端 dchat-admins.txt）。这是"所有群的群主"那档权限。
@@ -1956,7 +2003,7 @@ HttpResponse Bot::HandleLogin(const std::string& body) {
     }
     if (!admin && opRooms.empty()) {
         log_.Warn("管理界面登录被拒（既不是管理员也不是任何群的群主/管理员）：" + nick);
-        return JsonError(403, "你不是管理员，也不是这个机器人在的群的群主/群管理员");
+        return JsonError(403, "账号、密码或管理权限无效");
     }
 
     std::string token;
@@ -1998,7 +2045,8 @@ HttpResponse Bot::HandleLogin(const std::string& body) {
     HttpResponse response;
     response.headers.push_back(
         {"Set-Cookie",
-         "dchatbot_session=" + token + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=28800"});
+         "dchatbot_session=" + token + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800" +
+             std::string(secureCookie ? "; Secure" : "")});
     // 注意：**不把 admin 这个身份回给页面**（用户要求"只是权限不要显示"）。
     // 页面只需要知道"能不能改"，由后端每次请求自己判。
     response.body = "{\"ok\":true,\"nick\":" + JsonQuote(nick) + ",\"opRooms\":[" + rooms + "]}";

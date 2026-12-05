@@ -8,6 +8,10 @@ endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Build-time embedding: no Node/CDN/runtime asset directory is required by either binary.
+include(cmake/EmbedWebAssets.cmake)
+dchat_embed_web_assets("${CMAKE_CURRENT_BINARY_DIR}/generated/web_assets.h")
+
 find_package(Threads REQUIRED)
 
 # 静态链接 MinGW 运行时（libgcc / libstdc++ / winpthread）：这样发布出去的 exe
@@ -187,7 +191,7 @@ if(NOT WIN32)
     # 只在这里构建（client_core 依赖 POSIX：voice.cpp 要 fork/exec arecord）。
     add_executable(dchat_webd webd/webd.cpp)
     target_link_libraries(dchat_webd PRIVATE dchat_client_core)
-    target_include_directories(dchat_webd PRIVATE client_core)
+    target_include_directories(dchat_webd PRIVATE client_core "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
     # 终端渲染层单独建一个库，好让 test_cli_render 直接链它。
     # 渲染错了不报错、只是"显示不对"，所以必须能单测。
@@ -376,6 +380,7 @@ if(DCHAT_DSH_BOT)
     target_include_directories(dchat_dsh_bot_core PUBLIC plugins/dsh-bot)
 
     add_executable(dchat-dsh-bot plugins/dsh-bot/main.cpp plugins/dsh-bot/bot.cpp)
+    target_include_directories(dchat-dsh-bot PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
     if(WIN32)
         # dchat_protocol 必须排在 ws2_32 **前面**：静态库是按顺序解析的，
         # 反过来的话 socket_util.cpp 里的 WSAStartup 之类会找不到定义。
@@ -424,6 +429,29 @@ foreach(target_name dchat_client dchat_ui test_rounded test_bubble test_image_pr
     endif()
 endforeach()
 enable_testing()
+
+if(TARGET dchat_webd)
+    add_executable(test_web_security tests/test_web_security.cpp)
+    target_include_directories(test_web_security PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/webd")
+    add_test(NAME web_security_tests COMMAND test_web_security)
+endif()
+
+find_program(DCHAT_NODE_EXECUTABLE node)
+if(DCHAT_NODE_EXECUTABLE)
+    add_test(NAME web_ui_templates
+             COMMAND "${DCHAT_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/check-ui.js")
+endif()
+find_program(DCHAT_PYTHON3_EXECUTABLE python3)
+if(DCHAT_PYTHON3_EXECUTABLE AND TARGET dchat_webd)
+    add_test(NAME webd_route_smoke
+             COMMAND "${DCHAT_PYTHON3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/smoke_webd.py"
+                     "$<TARGET_FILE:dchat_webd>")
+endif()
+if(DCHAT_PYTHON3_EXECUTABLE AND TARGET dchat-dsh-bot)
+    add_test(NAME bot_ui_route_smoke
+             COMMAND "${DCHAT_PYTHON3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/smoke_bot.py"
+                     "$<TARGET_FILE:dchat-dsh-bot>")
+endif()
 
 # 按"目标是否存在"注册测试：界面层的测试只在 Windows 上有。
 function(dchat_add_test name target)

@@ -1,0 +1,7 @@
+body{min-height:100dvh;display:grid;place-items:center;padding:16px;font-size:15px;line-height:1.6}
+.box{width:min(100%,440px);background:var(--surface);border:1px solid var(--border);
+  border-radius:var(--radius-panel);padding:var(--space-6)}
+.box h1{font-size:20px;margin:0 0 var(--space-2)}
+.box p{color:var(--text-secondary);font-size:13px;margin:var(--space-2) 0}
+.box a{color:var(--accent)}
+.msg{color:var(--danger);font-size:13px;margin-top:var(--space-3)}

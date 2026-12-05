@@ -1,125 +1,77 @@
-# 网页版部署（dchat-webd）
+# DChat 网页网关部署与回滚
 
-## 为什么需要它
+`dchat_webd` 在一个二进制中提供聊天、设置、管理、下载、错误页和 `/assets/*`。Bot 管理页由网关转发到本机 `127.0.0.1:8731`；Bot 二进制也内嵌同一份共享资源。运行时不需要 Node.js、CDN 或单独的网页目录。
 
-dchat 的协议是 **5555 端口上的裸 TCP + 自定义 ECDH/AES-GCM 握手**。浏览器只能走
-HTTP/WebSocket，**开不了裸 TCP**，所以"网页直接连服务器"物理上做不到。
-
-`dchat_webd` 是那层网关：一边 HTTP/WebSocket 对浏览器，一边用**真实的 dchat 协议**
-连 5555。它复用 `client_core` 里的 `ChatCore` / `ClientConnection` —— 也就是桌面端和
-Linux 端用的同一份实现，所以：
-
-- 网页版天然具备全部能力（群聊、私聊、文件、黑名单、审核、复核都在）；
-- 协议和加密只在**一处**实现，不会多出一份要跟三端对齐的代码；
-- 浏览器侧**一行加密代码都没有**（加密在网关和服务器之间）。
-
-## ⚠️ 端口与备案（实测数据）
-
-2026-10-18 从公网实测 `dchat.xin`：
-
-| 端口 | 结果 | 说明 |
-|---|---|---|
-| 5555 | **OPEN** | dchat 本身，一直可用 |
-| 8080 | 超时 | 安全组没放行 |
-| 80 | **连接被重置** | **未备案，被阿里云拦掉** |
-| 443 | **连接被重置** | 同上 |
-
-**结论：大陆服务器上，未备案的域名访问 80/443 会被直接拦。** 这不是配置问题，
-配对了也没用。所以网页版走 **8080**：
-
-- `http://dchat.xin` → ❌ 打不开
-- `http://dchat.xin:8080` → ✅ 能用（限制只针对 80/443）
-
-想用干净的 `http://dchat.xin`，只有一条路：**去做 ICP 备案**（约 1～2 周）。
-备案下来之后把 `--port` 改成 80（或用 nginx 反代到 8080）即可，其它都不用动。
-
-## 上线步骤（一条命令）
-
-前提：阿里云安全组**入方向放行 8080**（这是唯一需要人工在控制台做的事，
-因为改防火墙不该由脚本自动完成）。
+## 构建与验证
 
 ```bash
-# 1. 装服务和下载目录
-sudo mkdir -p /opt/dchat /srv/dchat-downloads
-sudo cp build-linux/dchat_webd /opt/dchat/
-sudo cp dist/* /srv/dchat-downloads/          # 三端安装包 + SHA256SUMS
-
-# 2. 装 systemd 单元（见 tools/dchat-webd.service）
-sudo cp tools/dchat-webd.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now dchat-webd
-
-# 3. 验证
-systemctl is-active dchat-webd
-curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/           # 期望 200
-curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/download   # 期望 200
-curl -sS -o /dev/null -w '%{http_code} %{size_download}\n' \
-     http://127.0.0.1:8080/dl/dchat-windows-x64.zip                        # 期望 200 + 文件大小
-
-# 4. 从公网确认（在本机执行，不是服务器）
-#    curl -sS -o /dev/null -w '%{http_code}\n' http://dchat.xin:8080/
+cmake -S . -B build-linux -DDCHAT_DSH_BOT=ON
+cmake --build build-linux -j2
+ctest --test-dir build-linux --output-on-failure
 ```
 
-## 网关参数
+共享资源由 `cmake/EmbedWebAssets.cmake` 在配置阶段读入并生成 `web_assets.h`。改动 `web/` 下的资源后重新运行构建；CMake 会检测文件变化并重新配置。`tests/web/check-ui.js` 只在构建机找到 Node.js 时注册为 CTest 测试；Python 3 可运行独立路由冒烟测试。生产机不需要 Node.js 或 Python 3。
 
-```
-dchat_webd --port 8080 --server 127.0.0.1:5555 --dl /srv/dchat-downloads
-```
+## 生产拓扑
 
-| 参数 | 含义 |
-|---|---|
-| `--port` | 对浏览器监听的端口（默认 8080） |
-| `--server` | 上游 dchat 服务器 `host:port`（默认 127.0.0.1:5555） |
-| `--dl` | 安装包目录（默认 `./dchat-downloads`） |
+公网应使用有效 HTTPS/WSS 反向代理，再转发到仅监听回环地址的网关。浏览器到网关之间会传输登录密码和聊天内容；直接开放 HTTP 不适合作为生产登录入口。代理须保留原始 `Host`，并正确代理 `/ws` 的 Upgrade 请求。不要根据未经配置为可信的 `X-Forwarded-*` 头推断安全连接。
 
-**上游指向本机 5555** 是最省事的：网关和 dchat 服务在同一台机器上，走回环，
-不占公网带宽。前端也可以在连接页里改服务器地址（`?server=host:port`）。
+网关示例：
 
-## 页面
-
-| 路径 | 内容 |
-|---|---|
-| `/` | 聊天页：登录/注册 → 大厅 → `/rooms` `/open` `/create` `/send` `/get` … |
-| `/download` | 下载页：三端安装包 + 源码，**SHA-256 从 `/dl/SHA256SUMS` 动态读** |
-| `/dl/<文件>` | 静态下载（文件名过滤了 `..` 和斜杠） |
-
-两个页面都**内嵌在二进制里**，部署只拷一个可执行文件，不会出现"忘了拷页面目录"。
-
-## 浏览器 → 网关的协议
-
-行式文本，Tab 分隔。
-
-浏览器 → 网关：
-
-```
-LOGIN \t <用户名> \t <密码> \t <0|1 是否注册>
-INPUT \t <一行文本>        # 等价于在客户端输入框里敲这行（含 /rooms、/send 等指令）
-QUIT
+```text
+/opt/dchat/dchat_webd --bind 127.0.0.1 --port 8080 \
+  --server 127.0.0.1:5555 --dl /srv/dchat-downloads \
+  --admin 127.0.0.1:5556 \
+  --admin-token /var/lib/dchat/dchat-admin-token.txt \
+  --admins /var/lib/dchat/dchat-admins.txt
 ```
 
-网关 → 浏览器：
+`--admin` 是可选的；省略后 `/admin` 返回 404。路径应改成实际部署中的服务端管理监听地址、令牌文件和 op 名单。Bot 服务应单独以回环地址提供 `8731`，网关会代理 `/bot/*` 与房间 Bot 页面。
 
+systemd 基础示例在 `tools/dchat-webd.service`。需要管理员功能时用 drop-in 覆盖 `ExecStart`，填入上方环境特定参数。部署前确认 `dchat` 用户能读取下载目录、管理员名单和令牌文件。
+
+反向代理至少应转发：
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header Host $host;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_http_version 1.1;
+    proxy_read_timeout 3600s;
+}
 ```
-STATE \t <未连接|连接中|已登录> \t <说明>
-SAY   \t <昵称> \t <时间> \t <正文> \t <0|1 自己> \t <0|1 @我>
-SYS   \t <正文>      ERROR \t <正文>      INFO \t <正文>
+
+此片段须放在已配置 TLS 证书的服务器块里，并定义 `$connection_upgrade`。网关和 Bot 会检查 POST/WS 的 `Origin` 与 `Host`；代理不保留 `Host` 会导致请求被拒。页面响应使用 CSP、`nosniff`、`Referrer-Policy`、`Permissions-Policy` 和防嵌套头。管理员与 Bot 会话 Cookie 由服务端设置为 `HttpOnly; SameSite=Strict`，HTTPS 请求还会带 `Secure`。
+
+## 发布下载文件
+
+把发布包放入 `--dl` 目录，在同一目录放 `SHA256SUMS`、`VERSION`、`REVISION`。每个下载包必须有校验和记录才会出现在 `/download/manifest.json` 与下载页；页面从实际文件大小和修改时间生成元数据。源码包若要展示，必须发布对应版本的源码归档并加入 `SHA256SUMS`，页面不会跳转到可能已经变化的主分支。
+
+```bash
+cd /srv/dchat-downloads
+printf '%s\n' 'vX.Y.Z' > VERSION
+printf '%s\n' '<该批发布对应的提交号>' > REVISION
+sha256sum dchat-*.zip dchat-*.apk dchat-*.tar.gz > SHA256SUMS
 ```
 
-## 已经验过的（证据）
+只把真实存在的文件名传给 `sha256sum`。`/dl/<文件名>` 仅接受安全的 ASCII 文件名。替换发布包、校验值和版本元数据时，先准备临时目录，校验后再整体切换目录，避免清单与文件短暂不一致。
 
-| 项 | 结果 |
-|---|---|
-| Linux 编译 | 0 error / 0 warning |
-| HTTP 首页 / 下载页 / 文件下载 | 200 / 200 / 200，下载回来的 SHA-256 与清单一致 |
-| 路径穿越 `/dl/..%2f..%2fetc%2fpasswd` | 400（挡掉） |
-| 端到端（真实服务端，SSH 隧道） | 登录（真实 ECDH）→ 发言 → 建群 → `/rooms` → 历史回放 → **传文件**（拿到 id=F1） |
-| 浏览器截图 | `docs/screenshots/web-login.png`、`web-download.png`（Headless Edge 实拍） |
-| `ctest` | 14/14；`test_linux_client` 108 项 0 失败 |
+## 上线、验证、回滚
 
-## 已知限制
+先在隔离端口运行新二进制，检查 `/`、`/room/<id>/settings`、`/admin`、`/download`、`/download/manifest.json`、`/assets/tokens.css`、`/bot/` 和 WebSocket。管理员启用与否会改变 `/admin` 的预期状态。
 
-1. **网页版不支持语音**：录音要 `getUserMedia` + 编码，属另一个量级，暂时明确回一句"网页版不支持录音"。
-2. **文件上传**目前走 `/send <服务器上的本地路径>`——因为 `ChatCore` 的上传接口读的是本地文件。
-   浏览器选文件上传需要再加一条"把字节流传给网关"的通道，**还没做**。
-   下载（`/get <id>` 落到网关所在机器）已通。
-3. 一个浏览器连接 = 一个 dchat 连接。刷新页面等于重新登录。
+正式替换时保留旧版本，例如：
+
+```bash
+sudo install -m 0755 build-linux/dchat_webd /opt/dchat/dchat_webd.new
+sudo cp -a /opt/dchat/dchat_webd /opt/dchat/dchat_webd.previous
+sudo mv -T /opt/dchat/dchat_webd.new /opt/dchat/dchat_webd
+sudo systemctl restart dchat-webd
+sudo systemctl is-active dchat-webd
+```
+
+Bot 使用相同的 `.new` → `.previous` → 原子改名流程，并在验证 `/bot/` 后重启。若验证失败，`mv -T` 将 `.previous` 恢复到正式路径，再重启对应服务。替换可执行文件会使现有 WebSocket 会话断开，浏览器会重连；选择维护窗口操作。
+
+本文件描述部署方法，修改仓库不会自动部署到生产环境。

@@ -1,0 +1,93 @@
+:root { --card:var(--surface); --line:var(--border); --ok:var(--success); --bad:var(--danger); }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font:14px/1.6 "Segoe UI","Microsoft YaHei",system-ui,sans-serif; }
+  .wrap { max-width:860px; margin:0 auto; padding:22px 16px 90px; }
+  header { display:flex; align-items:center; gap:12px; margin-bottom:18px; flex-wrap:wrap; }
+  header h1 { font-size:19px; margin:0; font-weight:600; }
+  .theme-inline { color:var(--text-secondary); font-size:12px; }
+  #botManageTheme { min-height:var(--control-height); }
+  .badge { font-size:12px; padding:2px 9px; border-radius:99px; border:1px solid var(--line); color:var(--muted); }
+  .badge.on { color:var(--ok); border-color:var(--ok); background:color-mix(in srgb,var(--ok) 10%,var(--surface)); }
+  .badge.off { color:var(--bad); border-color:var(--bad); background:color-mix(in srgb,var(--bad) 10%,var(--surface)); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:14px; }
+  .card h2 { font-size:14px; margin:0 0 4px; font-weight:600; }
+  .card p.hint { margin:0 0 12px; color:var(--muted); font-size:12.5px; }
+  .row { display:flex; align-items:center; gap:10px; padding:7px 0; border-top:1px solid var(--border); }
+  .row:first-of-type { border-top:0; }
+  .row .name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .row .id { color:var(--muted); font-size:12px; }
+  .switch { width:44px; height:26px; padding:0; margin:0; border-radius:99px;
+            background:var(--surface-secondary); border:1px solid var(--line);
+            position:relative; cursor:pointer; transition:var(--motion-fast); flex:none; }
+  .switch::after { content:""; position:absolute; top:2px; left:2px; width:18px; height:18px; border-radius:50%;
+                   background:var(--text-secondary); transition:.15s; }
+  .switch.on { background:color-mix(in srgb,var(--accent) 25%,var(--surface)); border-color:var(--accent); }
+  .switch.on::after { left:20px; background:var(--accent); }
+  .lg { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+  /* 密码框、下拉框、文本域也要走深色主题：之前只写了 text/number，
+     其余控件用的是浏览器默认白底 —— 深色页面上特别刺眼（用户截图里那几块白）。 */
+  input[type=text], input[type=number], input[type=password], select, textarea {
+         background:var(--surface-secondary); color:var(--text); border:1px solid var(--line);
+         border-radius:8px; padding:7px 10px; font:inherit; min-width:0;
+         outline:none; -webkit-appearance:none; appearance:none; }
+  input:focus, select:focus, textarea:focus { border-color:var(--accent); }
+  input::placeholder, textarea::placeholder { color:var(--muted); }
+  select { cursor:pointer; background-image:none; }
+  select option { background:var(--surface-secondary); color:var(--text); }
+  textarea { width:100%; resize:vertical; line-height:1.5;
+             font-family:Consolas,"Cascadia Mono",monospace; font-size:13px; }
+  input[type=text], input[type=password] { flex:1; }
+  input[type=number] { width:96px; }
+  button { background:var(--surface-secondary); color:var(--text); border:1px solid var(--line); border-radius:8px;
+           padding:7px 13px; font:inherit; cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-text); font-weight:600; }
+  button:disabled { opacity:.5; cursor:default; }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:9px; overflow:hidden; }
+  .seg button { border:0; border-radius:0; background:transparent; }
+  .seg button.act { background:var(--accent); color:var(--accent-text); }
+  .tags { display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; }
+  .tag { display:inline-flex; align-items:center; gap:6px; background:var(--surface-secondary); border:1px solid var(--line);
+         border-radius:99px; padding:3px 10px; font-size:12.5px; }
+  .tag b { cursor:pointer; color:var(--muted); font-weight:400; }
+  .tag b:hover { color:var(--bad); }
+  footer { position:fixed; left:0; right:0; bottom:0; background:var(--surface);
+           border-top:1px solid var(--line); }
+  footer .inner { max-width:860px; margin:0 auto; padding:11px 16px; display:flex; gap:12px; align-items:center; }
+  #msg { flex:1; color:var(--muted); font-size:13px; }
+  #msg.ok { color:var(--ok); } #msg.bad { color:var(--bad); }
+  pre#log { margin:0; max-height:230px; overflow:auto; font:12px/1.5 Consolas,monospace; color:var(--text-secondary);
+            white-space:pre-wrap; word-break:break-all; }
+  .muted { color:var(--muted); }
+  /* 单群页（/room/<群>/bot/...）在**第一帧之前**就把不该看的卡片藏掉：
+     靠 JS 在 render() 里改 display 会先闪一下整个总览，看着像页面抽风。
+     - 「接入的群」是全局的，群页上永远不出现；
+     - 「谁能让它开口」在群页上是**这个群自己的**黑白名单，所以谁都能看；
+     - 触发方式/本机操作/大脑这些全局项只有 room-admin 看得到；
+     - api-key 页只留本群 key 那一行。 */
+  html.room-mode #cardRooms,
+  html.room-mode:not(.room-manage) #cardReply { display:none; }
+  html.room-mode:not(.room-admin) #cardTrigger,
+  html.room-mode:not(.room-admin) #cardLocal,
+  html.room-mode:not(.room-admin) #cardTyping,
+  html.room-mode #cardRoomManage { display:none; }
+  /* 「大脑」卡片：api-key 页要靠它显示本群 key 输入框（谁都得看得见）；
+     manage 页上它装的是全局大脑设置，只有 room-admin 看得到。 */
+  html.room-manage:not(.room-admin) #cardBrain { display:none; }
+  a.tag { color:var(--accent); text-decoration:none; }
+  a.tag:hover { border-color:var(--accent); background:var(--surface-secondary); }
+
+/* Former static style attributes. */
+.u-inline-1{display:none;font-size:13px;color:var(--accent);text-decoration:none}
+.u-inline-2{flex:1}
+.u-inline-3{display:none}
+.u-inline-4{text-decoration:none}
+#toApiKey{color:var(--text)}
+.u-inline-5{margin-top:10px}
+.u-inline-6{margin-top:10px}
+.u-inline-7{display:none;max-width:220px}
+.u-inline-8{display:block}
+.u-inline-9{width:100%;margin-top:6px}
+.u-inline-10{display:none}
+.u-inline-11{margin-top:6px}

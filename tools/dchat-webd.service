@@ -13,7 +13,8 @@ WorkingDirectory=/srv/dchat-downloads
 
 # --server 指向本机 5555：网关和 dchat 服务同机，走回环，不占公网带宽。
 # --dl 是安装包目录；网页和下载页都内嵌在二进制里，不需要额外的页面目录。
-ExecStart=/opt/dchat/dchat_webd --port 8080 --server 127.0.0.1:5555 --dl /srv/dchat-downloads
+# 公网 TLS 由反向代理终止；网关只监听回环。管理员参数见 docs/webd-deploy.md。
+ExecStart=/opt/dchat/dchat_webd --bind 127.0.0.1 --port 8080 --server 127.0.0.1:5555 --dl /srv/dchat-downloads
 
 Restart=always
 RestartSec=3

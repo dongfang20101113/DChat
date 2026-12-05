@@ -1,0 +1,16 @@
+body{min-height:100dvh;display:grid;place-items:center;padding:var(--space-4);font-size:15px;line-height:1.5}
+.box{width:min(100%,390px);background:var(--surface);border:1px solid var(--border);
+  border-radius:var(--radius-panel);padding:var(--space-6);box-shadow:var(--shadow-popover)}
+h1{margin:0 0 var(--space-1);font-size:21px}
+p.tip{margin:0 0 var(--space-5);color:var(--text-secondary);font-size:13px}
+label{display:block;margin:var(--space-4) 0 var(--space-2);color:var(--text-secondary);font-size:13px}
+input{width:100%;min-height:var(--control-height);padding:9px 12px;border-radius:var(--radius-control);
+  border:1px solid var(--border);background:var(--surface-secondary);color:var(--text)}
+button{margin-top:var(--space-5);width:100%;min-height:var(--control-height);border:0;
+  border-radius:var(--radius-control);background:var(--accent);color:var(--accent-text);cursor:pointer}
+#msg{margin-top:var(--space-3);min-height:20px;font-size:13px;color:var(--danger)}
+.theme-row{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);margin-top:var(--space-3)}
+.theme-row label{margin:0}
+.theme-row select{min-height:var(--control-height);padding:5px 9px;border:1px solid var(--border);border-radius:var(--radius-control);background:var(--surface-secondary);color:var(--text)}
+
+/* Former static style attributes. */

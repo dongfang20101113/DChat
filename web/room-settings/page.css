@@ -1,0 +1,35 @@
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--surface);border-bottom:1px solid var(--border)}
+header b{font-size:15px}
+#state{color:var(--muted);font-size:13px}
+#state.on{color:var(--success)}
+a{color:var(--accent);text-decoration:none;font-size:13px}
+.wrap{max-width:640px;margin:0 auto;padding:18px 16px 64px}
+.wrap h2{font-size:15px;margin:28px 0 6px;color:var(--text);border-bottom:1px solid var(--border);padding-bottom:8px}
+.row{padding:14px 0;border-bottom:1px solid var(--border)}
+.nm{display:block;font-weight:600;font-size:14px}
+.hint{color:var(--muted);font-size:12px;margin:2px 0 8px}
+input[type=text],input[type=number],input[type=password],textarea,select{box-sizing:border-box;
+  width:100%;padding:9px 11px;border-radius:8px;border:1px solid var(--border);background:var(--raised);
+  color:var(--text);font:inherit}
+textarea{min-height:88px;resize:vertical}
+.toggle{display:flex;align-items:center;gap:10px}
+.toggle input{width:22px;height:22px}
+button{padding:12px;width:100%;border:0;border-radius:8px;background:var(--accent);color:var(--accent-text);
+  font:inherit;cursor:pointer;margin-top:20px}
+button:disabled{opacity:.45;cursor:default}
+.ok{background:color-mix(in srgb,var(--success) 12%,var(--surface));color:var(--success);padding:10px 14px;border:1px solid var(--success);border-radius:8px;font-size:13px;margin-bottom:14px}
+.bad{background:color-mix(in srgb,var(--danger) 12%,var(--surface));color:var(--danger);padding:10px 14px;border:1px solid var(--danger);border-radius:8px;font-size:13px;margin-bottom:14px}
+#login{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;
+  justify-content:center;padding:16px}
+#login form{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:24px;
+  width:320px;max-width:100%;display:flex;flex-direction:column;gap:12px}
+#login label{font-size:13px;color:var(--text-secondary)}
+:is(a,button,input,select,textarea):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:640px){.wrap{padding:14px 12px 64px}}
+
+/* Former static style attributes. */
+.u-inline-1{flex:1}
+.u-inline-2{display:none}
+.u-inline-3{display:none}
+.u-inline-4{font-size:16px}
