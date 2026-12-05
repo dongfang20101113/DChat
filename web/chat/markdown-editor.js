@@ -1,0 +1,77 @@
+// Chat composer Markdown mode. The normal contenteditable composer remains available for attachments.
+(() => {
+  const editor = document.getElementById('markdownEditor');
+  const source = document.getElementById('markdownSource');
+  const preview = document.getElementById('markdownPreview');
+  const trigger = document.getElementById('mdPick');
+  let active = false;
+  let previewFrame = 0;
+
+  function refresh() {
+    cancelAnimationFrame(previewFrame);
+    previewFrame = requestAnimationFrame(() => {
+      preview.textContent = '';
+      appendMarkdownText(preview, source.value);
+    });
+  }
+  function toggle() {
+    if (!active) {
+      const text = composerText();
+      if (/\[\[file:staged:/.test(text)) {
+        add('err', '请先发送或移除待上传附件，再切换 Markdown 模式');
+        return;
+      }
+      source.value = text;
+      clearComposer();
+    } else {
+      inputEl.textContent = source.value;
+      source.value = '';
+    }
+    active = !active;
+    editor.hidden = !active;
+    inputEl.hidden = active;
+    trigger.classList.toggle('active', active);
+    trigger.setAttribute('aria-pressed', String(active));
+    if (active) { refresh(); source.focus(); }
+    else inputEl.focus();
+  }
+  trigger.addEventListener('click', toggle);
+  source.addEventListener('input', refresh);
+  source.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault(); submit();
+    }
+  });
+  editor.querySelectorAll('[data-md-view]').forEach((button) => button.addEventListener('click', () => {
+    editor.dataset.view = button.dataset.mdView;
+    editor.querySelectorAll('[data-md-view]').forEach((item) => item.classList.toggle('active', item === button));
+    if (button.dataset.mdView !== 'preview') source.focus();
+  }));
+  editor.querySelectorAll('[data-md-wrap],[data-md-prefix],[data-md-code],[data-md-link]').forEach((button) => button.addEventListener('click', () => {
+    const start = source.selectionStart, end = source.selectionEnd;
+    const selected = source.value.slice(start, end);
+    let replacement, begin, finish;
+    if (button.dataset.mdWrap) {
+      const marker = button.dataset.mdWrap;
+      replacement = marker + (selected || '文字') + marker;
+      begin = marker.length; finish = marker.length;
+    } else if (button.hasAttribute('data-md-code')) {
+      replacement = '```\n' + (selected || '代码') + '\n```';
+      begin = 4; finish = 4;
+    } else if (button.hasAttribute('data-md-link')) {
+      replacement = '[' + (selected || '链接文字') + '](https://example.com)';
+      begin = 1; finish = replacement.length - 1 - (selected || '链接文字').length;
+    } else {
+      replacement = button.dataset.mdPrefix + (selected || '文字');
+      begin = button.dataset.mdPrefix.length; finish = 0;
+    }
+    source.setRangeText(replacement, start, end, 'end');
+    source.setSelectionRange(start + begin, start + replacement.length - finish);
+    refresh(); source.focus();
+  }));
+  window.DChatMarkdown = {
+    active: () => active,
+    value: () => source.value,
+    clear: () => { source.value = ''; refresh(); source.focus(); }
+  };
+})();
