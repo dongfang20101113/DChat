@@ -229,6 +229,68 @@ std::string DownloadedPath(const std::string& id, const std::string& ticket) {
     return std::string();
 }
 
+// Browser sessions are opaque, HTTPS-only cookies. Credentials stay in gateway memory
+// for at most 12 hours and are revalidated by the upstream server on every resume.
+struct WebLogin {
+    std::string user;
+    std::string password;
+    std::time_t expires = 0;
+};
+std::mutex g_webLoginMutex;
+std::map<std::string, WebLogin> g_webLogins;
+std::map<std::string, WebLogin> g_webTickets;
+constexpr int kWebLoginSeconds = 12 * 3600;
+
+std::string RandomWebId() {
+    std::vector<unsigned char> bytes;
+    if (!dchat::RandomBytes(24, &bytes)) return {};
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string id;
+    for (unsigned char byte : bytes) { id += hex[byte >> 4]; id += hex[byte & 15]; }
+    return id;
+}
+std::string MintWebTicket(const std::string& user, const std::string& password) {
+    const std::string ticket = RandomWebId();
+    if (ticket.empty()) return {};
+    const std::time_t now = std::time(nullptr);
+    std::lock_guard<std::mutex> lock(g_webLoginMutex);
+    for (auto it = g_webTickets.begin(); it != g_webTickets.end();) {
+        if (it->second.expires <= now) it = g_webTickets.erase(it); else ++it;
+    }
+    for (auto it = g_webLogins.begin(); it != g_webLogins.end();) {
+        if (it->second.expires <= now) it = g_webLogins.erase(it); else ++it;
+    }
+    if (g_webTickets.size() >= 1024 || g_webLogins.size() >= 4096) return {};
+    g_webTickets[ticket] = {user, password, now + 60};
+    return ticket;
+}
+std::string RedeemWebTicket(const std::string& ticket) {
+    const std::string id = RandomWebId();
+    if (id.empty()) return {};
+    const std::time_t now = std::time(nullptr);
+    std::lock_guard<std::mutex> lock(g_webLoginMutex);
+    const auto it = g_webTickets.find(ticket);
+    if (it == g_webTickets.end() || it->second.expires <= now) return {};
+    g_webLogins[id] = {it->second.user, it->second.password, now + kWebLoginSeconds};
+    g_webTickets.erase(it);  // one-time exchange
+    return id;
+}
+bool WebSessionCredentials(const std::string& id, WebLogin* result) {
+    std::lock_guard<std::mutex> lock(g_webLoginMutex);
+    const auto it = g_webLogins.find(id);
+    if (it == g_webLogins.end()) return false;
+    if (it->second.expires <= std::time(nullptr)) { g_webLogins.erase(it); return false; }
+    if (result) *result = it->second;
+    return true;
+}
+void RevokeWebSession(const std::string& id) {
+    std::lock_guard<std::mutex> lock(g_webLoginMutex);
+    g_webLogins.erase(id);
+}
+std::string CookieValue(const std::string& headLower, const std::string& head,
+                        const std::string& name);
+void ServeWebAuth(dchat::sock::Handle handle, const std::string& rawRequest);
+
 /** 路径里的文件名部分。 */
 std::string FileNameOf(const std::string& path) {
     const std::size_t slash = path.find_last_of("/\\");
@@ -255,8 +317,10 @@ bool ChatColorEnabled();
 class Session : public dchat::ChatCoreDelegate,
                 public std::enable_shared_from_this<Session> {
 public:
-    Session(dchat::sock::Handle handle, const std::string& serverHost, int serverPort)
-        : handle_(handle), serverHost_(serverHost), serverPort_(serverPort) {}
+    Session(dchat::sock::Handle handle, const std::string& serverHost, int serverPort,
+            bool secureOrigin, const std::string& resumeId)
+        : handle_(handle), serverHost_(serverHost), serverPort_(serverPort),
+          secureOrigin_(secureOrigin), resumeId_(resumeId) {}
     ~Session() override {
         std::fprintf(stderr, "[session] 销毁（dchat 连接随之关闭）\n");
         std::fflush(stderr);
@@ -294,6 +358,24 @@ public:
             const std::string password = parts[1];
             const bool wantRegister = (parts.size() > 2 && parts[2] == "1");
             DoLogin(user, password, wantRegister);
+            return;
+        }
+        if (command == "resume") {
+            WebLogin saved;
+            if (!secureOrigin_ || !WebSessionCredentials(resumeId_, &saved)) {
+                SendLine("AUTH_REQUIRED");
+                return;
+            }
+            DoLogin(saved.user, saved.password, false, true);
+            return;
+        }
+        if (command == "rekey") {
+            if (!secureOrigin_ || !core_ || !core_->LoggedIn() || rest.empty() ||
+                rest.size() > 256 || rest.find('\t') != std::string::npos) return;
+            std::string user;
+            { std::lock_guard<std::mutex> lock(authMutex_); user = pendingUser_; }
+            const std::string ticket = MintWebTicket(user, rest);
+            if (!ticket.empty()) SendLine("AUTH_TICKET\t" + ticket);
             return;
         }
         if (command == "input") {
@@ -523,6 +605,18 @@ public:
     }
     void OnLoggedIn(const std::string& nick) override {
         SendLine("STATE\t已登录\t" + nick);
+        std::string user, password;
+        bool resuming = false;
+        {
+            std::lock_guard<std::mutex> lock(authMutex_);
+            user = pendingUser_;
+            password.swap(pendingPassword_);
+            resuming = resuming_;
+        }
+        if (secureOrigin_ && !resuming && !user.empty()) {
+            const std::string ticket = MintWebTicket(user, password);
+            if (!ticket.empty()) SendLine("AUTH_TICKET\t" + ticket);
+        }
         // ---- 登录成功才判 op ----
         //
         // 「有且仅有该用户能访问 /admin」就落在这一段：
@@ -539,6 +633,7 @@ public:
         }
     }
     void OnDisconnected(const std::string& reason) override {
+        { std::lock_guard<std::mutex> lock(authMutex_); pendingPassword_.clear(); }
         SendLine("STATE\t未连接\t" + reason);
     }
     // 在线名单：登录后会来一次，有人进/出还会再来。以前这里直接丢掉，
@@ -769,7 +864,14 @@ private:
         }).detach();
     }
 
-    void DoLogin(const std::string& user, const std::string& password, bool wantRegister) {
+    void DoLogin(const std::string& user, const std::string& password, bool wantRegister,
+                 bool resuming = false) {
+        {
+            std::lock_guard<std::mutex> lock(authMutex_);
+            pendingUser_ = user;
+            pendingPassword_ = password;
+            resuming_ = resuming;
+        }
         if (core_) {
             core_->Disconnect();
             core_.reset();
@@ -785,6 +887,7 @@ private:
         SendLine(std::string("STATE\t连接中\t正在连 ") + serverHost_ + ":" +
                  std::to_string(serverPort_));
         if (!core_->Connect(options, &error)) {
+            { std::lock_guard<std::mutex> lock(authMutex_); pendingPassword_.clear(); }
             std::fprintf(stderr, "[session] 登录失败：%s\n", error.c_str());
             std::fflush(stderr);
             SendLine("ERROR\t连接失败：" + error);
@@ -800,6 +903,12 @@ private:
     std::mutex sendMutex_;
     unsigned long long uploadSerial_ = 0;
     bool closed_ = false;
+    bool secureOrigin_ = false;
+    bool resuming_ = false;
+    std::mutex authMutex_;
+    std::string resumeId_;
+    std::string pendingUser_;
+    std::string pendingPassword_;
 };
 
 std::mutex g_sessionsMutex;
@@ -846,7 +955,7 @@ const char* kIndexHtml = R"HTML(<!doctype html>
 <link rel="stylesheet" href="/assets/base.css">
 <link rel="stylesheet" href="/assets/components.css">
 
-<link rel="stylesheet" href="/assets/chat/page.css"></head><body>
+<link rel="stylesheet" href="/assets/chat/page.css"></head><body class="auth-checking">
 <header>
   <button id="menu" title="会话列表" aria-label="打开会话列表" aria-expanded="false" aria-controls="rooms"><svg class="icon"><use href="/assets/icons.svg#i-menu"/></svg></button>
   <b>DChat</b><span class="brand-note">Beyond Conversation.</span><span id="state" role="status">未连接</span>
@@ -926,12 +1035,13 @@ const char* kIndexHtml = R"HTML(<!doctype html>
   <label class="u-inline-8">
     <input class="u-inline-9" type="checkbox" id="reg"> 没有账号，注册一个新的
   </label>
-  <div class="login-hints"><div>仅保存昵称，密码不落盘。</div><div id="transportNote" role="status"></div></div>
+  <div class="login-hints"><div>HTTPS 下可自动恢复会话；密码不落浏览器。</div><div id="transportNote" role="status"></div></div>
   <button type="submit">连接</button>
   <div class="login-theme"><label for="loginThemeMode">外观</label><select id="loginThemeMode"><option value="system">跟随系统</option><option value="dark">深色</option><option value="light">浅色</option></select><input id="loginAccentColor" type="color" aria-label="主题色" title="主题色"></div>
   <div class="other">想装客户端？<a href="/download">下载 Windows / Android / Linux 版</a></div>
 </form></div>
 <meta id="dchatConfig" data-room="__ROOM_ID__" data-upload-mb="__UPLOAD_MB__" data-chat-color="__CHATCOLOR__">
+<script src="/assets/auth.js"></script>
 <script src="/assets/chat/app.js"></script>
 <script src="/assets/chat/markdown-editor.js"></script>
 <!-- ==================== 房间面板 / 语音 / 指令面板 ==================== -->
@@ -1046,7 +1156,7 @@ const char* kRoomSettingsHtml = R"HTML(<!doctype html>
 <link rel="stylesheet" href="/assets/base.css">
 <link rel="stylesheet" href="/assets/components.css">
 
-<link rel="stylesheet" href="/assets/room-settings/page.css"></head><body>
+<link rel="stylesheet" href="/assets/room-settings/page.css"></head><body class="auth-checking">
 <header>
   <a id="back" href="/">← 返回聊天</a>
   <b>房间设置</b>
@@ -1113,13 +1223,14 @@ const char* kRoomSettingsHtml = R"HTML(<!doctype html>
 </div>
 <div id="login"><form id="loginForm">
   <b class="u-inline-4">登录 dchat</b>
-  <div class="hint">改房间设置要先登录（只有群主和管理员改得动）</div>
+  <div class="hint" id="loginHint">改房间设置要先登录（只有群主和管理员改得动）</div>
   <label for="user">昵称</label><input type="text" id="user" placeholder="昵称" autocomplete="username">
   <label for="pass">密码</label><input type="password" id="pass" placeholder="密码" autocomplete="current-password">
   <label for="host">连接网关</label><input type="text" id="host" value="本站网关" readonly>
   <button type="submit">登录</button>
 </form></div>
 <meta id="dchatConfig" data-room="__ROOM_ID__">
+<script src="/assets/auth.js"></script>
 <script src="/assets/room-settings/page.js"></script>
 </body></html>
 )HTML";
@@ -1548,7 +1659,9 @@ void ServeConnection(dchat::sock::Handle handle) {
         std::fprintf(stderr, "[session] 上游 %s:%d\n", host.c_str(), port);
         std::fflush(stderr);
 
-        auto session = std::make_shared<Session>(handle, host, port);
+        const std::string resumeId = CookieValue(headers, request, "dchat_session");
+        auto session = std::make_shared<Session>(handle, host, port,
+            origin.rfind("https://", 0) == 0, resumeId);
         {
             std::lock_guard<std::mutex> lock(g_sessionsMutex);
             g_sessions.push_back(session);
@@ -1705,7 +1818,9 @@ void ServeConnection(dchat::sock::Handle handle) {
         return;
     }
 
-    if (route == "/" || route == "/index.html") {
+    if (route == "/auth/state" || route == "/auth/session" || route == "/auth/logout") {
+        ServeWebAuth(handle, request);
+    } else if (route == "/" || route == "/index.html") {
         // 也要走一次 FillRoom（房间号填空）：否则页面里留着字面量 "__ROOM_ID__"，
         // 前端会把它当成房间名去 /open，等于每次打开首页都白报一条错。
         reply("200 OK", "text/html; charset=utf-8", FillPage(kIndexHtml, ""));
@@ -2180,6 +2295,67 @@ std::string CookieValue(const std::string& headLower, const std::string& head,
     std::size_t stop = line.find(';', begin);
     if (stop == std::string::npos) stop = line.size();
     return Trim(line.substr(begin, stop - begin));
+}
+
+void ServeWebAuth(dchat::sock::Handle handle, const std::string& request) {
+    const std::size_t boundary = request.find("\r\n\r\n");
+    const std::string head = request.substr(0, boundary);
+    const std::string lower = Lower(head);
+    const std::string body = boundary == std::string::npos ? std::string() : request.substr(boundary + 4);
+    const std::size_t firstEnd = head.find("\r\n");
+    const std::string first = head.substr(0, firstEnd);
+    const std::size_t firstSpace = first.find(' ');
+    const std::size_t lastSpace = first.rfind(' ');
+    const std::string method = firstSpace == std::string::npos ? std::string() : first.substr(0, firstSpace);
+    const std::string path = firstSpace == std::string::npos || lastSpace <= firstSpace ?
+        std::string() : first.substr(firstSpace + 1, lastSpace - firstSpace - 1);
+    auto header = [&](const std::string& name) {
+        const std::string needle = "\r\n" + name + ":";
+        const std::size_t at = lower.find(needle);
+        if (at == std::string::npos) return std::string();
+        const std::size_t begin = at + needle.size();
+        const std::size_t end = head.find("\r\n", begin);
+        return Trim(head.substr(begin, end == std::string::npos ? std::string::npos : end - begin));
+    };
+    auto send = [&](const std::string& status, const std::string& extra,
+                    const std::string& content) {
+        const std::string response = "HTTP/1.1 " + status +
+            "\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: " +
+            std::to_string(content.size()) + "\r\nCache-Control: no-store\r\n" + extra +
+            "X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n"
+            "Connection: close\r\n\r\n" + content;
+        SendAll(handle, response.data(), response.size());
+    };
+    const std::string cookie = CookieValue(lower, head, "dchat_session");
+    if (path == "/auth/state" && method == "GET") {
+        send("200 OK", "", WebSessionCredentials(cookie, nullptr) ?
+            "{\"authenticated\":true}" : "{\"authenticated\":false}");
+        return;
+    }
+    const std::string host = header("host");
+    const std::string origin = header("origin");
+    if (method != "POST" || host.empty() || origin != "https://" + host) {
+        send("403 Forbidden", "", "{\"error\":\"forbidden\"}");
+        return;
+    }
+    if (path == "/auth/session") {
+        if (body.rfind("ticket=", 0) != 0 || body.size() != 55) {
+            send("400 Bad Request", "", "{\"error\":\"invalid ticket\"}");
+            return;
+        }
+        const std::string id = RedeemWebTicket(body.substr(7));
+        if (id.empty()) { send("403 Forbidden", "", "{\"error\":\"expired ticket\"}"); return; }
+        send("204 No Content", "Set-Cookie: dchat_session=" + id +
+            "; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200\r\n", "");
+        return;
+    }
+    if (path == "/auth/logout") {
+        RevokeWebSession(cookie);
+        send("204 No Content", "Set-Cookie: dchat_session=; Path=/; HttpOnly; Secure; "
+             "SameSite=Strict; Max-Age=0\r\n", "");
+        return;
+    }
+    send("404 Not Found", "", "{\"error\":\"not found\"}");
 }
 
 /** 管理页的 op 会话 Cookie 名。由聊天页登录成功后写进浏览器。 */

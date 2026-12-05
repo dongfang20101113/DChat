@@ -2,7 +2,7 @@
 function(dchat_embed_web_assets output)
     set(asset_root "${CMAKE_CURRENT_SOURCE_DIR}/web")
     set(asset_names
-        shared/tokens.css shared/base.css shared/components.css shared/theme.js shared/icons.svg
+        shared/tokens.css shared/base.css shared/components.css shared/theme.js shared/auth.js shared/icons.svg
         chat/page.css chat/panel.css chat/app.js chat/markdown-editor.js chat/extra.js
         room-settings/page.css room-settings/page.js
         download/page.css download/page.js admin/page.css error/page.css
