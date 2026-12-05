@@ -17,6 +17,10 @@ function pickTab(name) {
   for (const id of ['find', 'create', 'members', 'online', 'account', 'manage', 'cmd']) {
     q('ptab-' + id).style.display = (id === name) ? 'block' : 'none';
   }
+  const content = q('ptab-' + name);
+  content.classList.remove('tab-enter');
+  void content.offsetWidth;
+  content.classList.add('tab-enter');
   if (name === 'online') renderOnline();
   if (name === 'manage') {
     const can = (myRole === 'owner' || myRole === 'admin');
@@ -26,6 +30,8 @@ function pickTab(name) {
   }
 }
 function openPanel(tab) {
+  clearTimeout(q('rpanel').closeTimer);
+  q('rpanel').classList.remove('closing');
   panelReturnFocus = document.activeElement;
   q('rpanel').classList.add('on');
   pickTab(tab || 'find');
@@ -35,7 +41,8 @@ function openPanel(tab) {
 let panelReturnFocus = null;
 function closePanel() {
   if (!q('rpanel').classList.contains('on')) return;
-  q('rpanel').classList.remove('on');
+  if (!q('rpanel').classList.contains('closing'))
+    closeAnimated(q('rpanel'), () => q('rpanel').classList.remove('on'));
   const target = panelReturnFocus && panelReturnFocus.getClientRects().length ?
     panelReturnFocus : q('btnPanel');
   target.focus();
