@@ -327,8 +327,8 @@ public:
         }
         if (command == "text") {
             if (!core_ || !core_->LoggedIn()) { SendLine("ERROR\t还没登录"); return; }
-            if (rest.empty()) { SendLine("ERROR\tMarkdown 文件没有内容"); return; }
-            // 服务端把 MSG 中以 / 开头的正文识别为指令。文件内容必须只作为文本发送。
+            if (rest.empty()) { SendLine("ERROR\tMarkdown 消息没有内容"); return; }
+            // 服务端把 MSG 中以 / 开头的正文识别为指令。Markdown 必须只作为文本发送。
             const std::string trimmed = Trim(rest);
             const std::string safeText = (!trimmed.empty() && trimmed[0] == '/')
                 ? std::string("\xE2\x81\xA0") + rest : rest;  // 不可见 Word Joiner
@@ -870,20 +870,43 @@ const char* kIndexHtml = R"HTML(<!doctype html>
   <section class="conversation" aria-label="聊天">
     <div class="chat-head"><div><span class="eyebrow">当前会话</span><h1 id="where">选择会话</h1></div><button id="contextToggle" class="ghost" aria-label="查看成员" aria-expanded="false" aria-controls="contextPanel" title="查看成员"><svg class="icon"><use href="/assets/icons.svg#i-users"/></svg><span>成员</span></button></div>
     <div id="log" role="region" aria-label="聊天记录" tabindex="0"></div>
-<footer>
+<footer id="chatFooter">
+  <div id="markdownEditor" class="markdown-editor" data-view="edit" hidden>
+    <div class="markdown-toolbar" role="toolbar" aria-label="Markdown 编辑工具">
+      <strong>Markdown</strong>
+      <button type="button" class="ghost" data-md-wrap="**" title="粗体">B</button>
+      <button type="button" class="ghost" data-md-wrap="*" title="斜体"><em>I</em></button>
+      <button type="button" class="ghost" data-md-prefix="## " title="标题">H</button>
+      <button type="button" class="ghost" data-md-prefix="> " title="引用">❞</button>
+      <button type="button" class="ghost" data-md-prefix="- " title="列表">☷</button>
+      <button type="button" class="ghost" data-md-link title="链接">🔗</button>
+      <button type="button" class="ghost" data-md-code title="代码块">&lt;/&gt;</button>
+      <span class="toolbar-spacer"></span>
+      <div class="markdown-views" role="group" aria-label="编辑器视图">
+        <button type="button" class="ghost active" data-md-view="edit">编辑</button>
+        <button type="button" class="ghost" data-md-view="preview">预览</button>
+        <button type="button" class="ghost" data-md-view="split">分屏</button>
+      </div>
+    </div>
+    <div class="markdown-workspace">
+      <textarea id="markdownSource" aria-label="Markdown 原文" spellcheck="false" placeholder="在这里编写 Markdown…"></textarea>
+      <div id="markdownPreview" class="markdown-preview" role="region" aria-label="Markdown 预览"></div>
+    </div>
+  </div>
+  <div class="composer-row">
   <div id="input" class="composer" contenteditable="true"
        role="textbox" aria-label="消息输入" aria-multiline="true"
        data-placeholder="说点什么…（Enter 发送，Shift+Enter 换行；可拖入/粘贴图片和文件）"></div>
   <button class="ghost" id="pick" disabled title="发文件（上限 __UPLOAD_MB__ MB）" aria-label="添加文件"><svg class="icon"><use href="/assets/icons.svg#i-clip"/></svg></button>
-  <button class="ghost" id="mdPick" disabled title="发送 Markdown 文件内容" aria-label="发送 Markdown 文件内容">.md</button>
+  <button class="ghost" id="mdPick" title="切换 Markdown 编辑模式" aria-label="切换 Markdown 编辑模式" aria-pressed="false">MD</button>
   <button class="ghost" id="mic" disabled title="按住说话（点一下开始，再点一下发送）" aria-label="录制语音"><svg class="icon"><use href="/assets/icons.svg#i-mic"/></svg></button>
   <button id="send" disabled>发送</button>
+  </div>
 </footer>
   </section>
   <aside id="contextPanel" aria-label="当前会话成员" hidden><div class="context-head"><strong>成员</strong><button id="refreshMembers" class="ghost" title="刷新成员">刷新</button></div><div id="memberItems" class="member-items">登录后可查看当前会话成员。</div></aside>
 </main>
 <input class="u-inline-6" type="file" id="file">
-<input class="u-inline-7" type="file" id="markdownFile" accept=".md,.markdown,text/markdown">
 <div id="profileMenu" hidden role="menu" aria-label="个人信息与设置">
   <div class="profile-name"><span id="profileName">未登录</span><span class="profile-sub">DChat 账号</span></div>
   <button type="button" id="profileAccount" role="menuitem">账号与安全</button>
@@ -910,6 +933,7 @@ const char* kIndexHtml = R"HTML(<!doctype html>
 </form></div>
 <meta id="dchatConfig" data-room="__ROOM_ID__" data-upload-mb="__UPLOAD_MB__" data-chat-color="__CHATCOLOR__">
 <script src="/assets/chat/app.js"></script>
+<script src="/assets/chat/markdown-editor.js"></script>
 <!-- ==================== 房间面板 / 语音 / 指令面板 ==================== -->
 <link rel="stylesheet" href="/assets/chat/panel.css">
 <div id="rpanel"><div class="sheet" role="dialog" aria-modal="true" aria-label="房间与成员操作">

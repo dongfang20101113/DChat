@@ -478,13 +478,50 @@ function appendMarkdownInline(host, text) {
 function appendMarkdownText(host, text) {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   let code = null, codeLines = [];
-  for (const line of lines) {
+  const finishCode = () => {
+    if (!code) return;
+    const source = codeLines.join('\n');
+    const copy = document.createElement('button');
+    copy.type = 'button'; copy.className = 'ghost md-code-copy'; copy.textContent = '复制';
+    copy.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(source); copy.textContent = '已复制';
+        setTimeout(() => { copy.textContent = '复制'; }, 1800);
+      } catch (_) { copy.textContent = '复制失败'; }
+    });
+    const content = document.createElement('code');
+    const tokens = /(\/\/[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:const|let|var|function|return|class|if|else|import|export|def|async|await)\b)/g;
+    let last = 0, match;
+    while ((match = tokens.exec(source))) {
+      if (match.index > last) content.appendChild(document.createTextNode(source.slice(last, match.index)));
+      const span = document.createElement('span');
+      span.className = match[0].startsWith('//') ? 'md-syntax-comment' :
+        /^["']/.test(match[0]) ? 'md-syntax-string' : 'md-syntax-keyword';
+      span.textContent = match[0]; content.appendChild(span); last = tokens.lastIndex;
+    }
+    if (last < source.length) content.appendChild(document.createTextNode(source.slice(last)));
+    code.append(copy, content); host.appendChild(code); code = null;
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     if (/^\s*```/.test(line)) {
-      if (code) { code.textContent = codeLines.join('\n'); host.appendChild(code); code = null; }
+      if (code) finishCode();
       else { code = document.createElement('pre'); code.className = 'md-code'; codeLines = []; }
       continue;
     }
     if (code) { codeLines.push(line); continue; }
+    if (i + 1 < lines.length && /^\s*\|?\s*:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)+\s*\|?\s*$/.test(lines[i + 1])) {
+      const table = document.createElement('table'); table.className = 'md-table';
+      const cells = (row) => row.trim().replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim());
+      const addRow = (row, header) => {
+        const tr = document.createElement('tr');
+        for (const cell of cells(row)) { const td = document.createElement(header ? 'th' : 'td');
+          appendMarkdownInline(td, cell); tr.appendChild(td); }
+        table.appendChild(tr);
+      };
+      addRow(line, true); i++;
+      while (i + 1 < lines.length && /^\s*\|.*\|\s*$/.test(lines[i + 1])) addRow(lines[++i], false);
+      host.appendChild(table); continue;
+    }
     if (!line.trim()) { const gap = document.createElement('div'); gap.className = 'md-gap'; host.appendChild(gap); continue; }
     const heading = /^(#{1,3})\s+(.+)$/.exec(line);
     const quote = /^>\s?(.*)$/.exec(line);
@@ -496,7 +533,7 @@ function appendMarkdownText(host, text) {
     appendMarkdownInline(block, heading ? heading[2] : quote ? quote[1] : list ? list[3] : line);
     host.appendChild(block);
   }
-  if (code) { code.textContent = codeLines.join('\n'); host.appendChild(code); }
+  finishCode();
 }
 
 /** 把一条消息正文画出来：普通文字 / @高亮 / 行内图片 / 行内文件卡片。 */
@@ -748,8 +785,8 @@ function connect(host, user, pass, reg) {
     const f = ev.data.split('\t');
     switch (f[0]) {
       case 'SAY': {
-        appendMessage({nick: f[1], time: f[2], text: f[3],
-                       own: f[4] === '1', atMe: f[5] === '1'});
+        appendMessage({nick: f[1], time: f[2], text: f.slice(3, -2).join('\t'),
+                       own: f[f.length - 2] === '1', atMe: f[f.length - 1] === '1'});
         break;
       }
       // ---- 左侧会话选择器：网关每秒比对一次，变了才推 ----
@@ -868,7 +905,6 @@ function connect(host, user, pass, reg) {
           document.getElementById('profileName').textContent = window.__MINE__;
           profileTriggerEl.textContent = (window.__MINE__ || 'D').slice(0, 1).toUpperCase();
           setComposerEnabled(true); sendEl.disabled = false; pickEl.disabled = false;
-          document.getElementById('mdPick').disabled = false;
           const micEl = document.getElementById('mic');
           if (micEl) micEl.disabled = false;
           inputEl.focus();
@@ -890,7 +926,6 @@ function connect(host, user, pass, reg) {
     for (const url of fileObjectUrls.values()) URL.revokeObjectURL(url);
     fileObjectUrls.clear();
     setComposerEnabled(false); sendEl.disabled = true; pickEl.disabled = true;
-    document.getElementById('mdPick').disabled = true;
     // 断线时把"等附件号"的等待全部放掉：否则 submit() 会空等 25 秒，
     // 用户看到的就是"按了发送什么也没发生"。
     while (uploadWaiters.length) {
@@ -992,6 +1027,13 @@ let sending = false;
  */
 async function submit() {
   if (sending) return;
+  if (window.DChatMarkdown && window.DChatMarkdown.active()) {
+    const text = window.DChatMarkdown.value().trim();
+    if (!text || !loggedIn || !ws || ws.readyState !== WebSocket.OPEN) return;
+    send('TEXT\t' + text);
+    window.DChatMarkdown.clear();
+    return;
+  }
   const raw = composerText();
   if (!raw) return;
   let text = raw;
@@ -1292,25 +1334,6 @@ fileEl.addEventListener('change', () => {
   for (const f of fileEl.files) stageFile(f);
   fileEl.value = '';
 });
-const mdPickEl = document.getElementById('mdPick');
-const markdownFileEl = document.getElementById('markdownFile');
-mdPickEl.addEventListener('click', () => markdownFileEl.click());
-markdownFileEl.addEventListener('change', async () => {
-  const file = markdownFileEl.files && markdownFileEl.files[0];
-  markdownFileEl.value = '';
-  if (!file) return;
-  if (!/\.(md|markdown)$/i.test(file.name)) { add('err', '请选择 .md 或 .markdown 文件'); return; }
-  if (file.size > 64 * 1024) { add('err', 'Markdown 文件超过 64 KB，不能作为单条消息发送'); return; }
-  if (!loggedIn || !ws || ws.readyState !== WebSocket.OPEN) { add('err', '连接断开，文件尚未发送'); return; }
-  try {
-    const content = (await file.text()).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
-    if (!content || content.includes('\0')) { add('err', 'Markdown 文件为空或包含无效字符'); return; }
-    if (!loggedIn || !ws || ws.readyState !== WebSocket.OPEN) { add('err', '连接断开，文件尚未发送'); return; }
-    send('TEXT\t' + content);
-    add('sys', '已提交 Markdown 文件「' + file.name + '」，等待服务器确认');
-  } catch (error) { add('err', '读取 Markdown 文件失败'); }
-});
-
 // ---- 拖拽：文件拖进窗口任何地方都收 ----
 let dragDepth = 0;
 document.addEventListener('dragenter', (e) => {
