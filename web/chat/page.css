@@ -21,7 +21,7 @@
   /* ---- 手机窄屏：侧栏变成抽屉，输入区固定在底部、不被键盘顶飞 ---- */
   @media (max-width: 640px) {
     #rooms { position:absolute; z-index:5; top:0; bottom:0; left:0; width:76%;
-             max-width:280px; transform:translateX(-102%); transition:transform .18s; }
+             max-width:280px; transform:translateX(-102%); transition:transform var(--motion-panel) var(--ease); }
     body.drawer #rooms { transform:translateX(0); box-shadow:0 0 0 100vmax rgba(0,0,0,.5); }
     #menu { display:block; }
     header { padding:8px 10px; gap:8px; }
@@ -152,7 +152,7 @@
           border-radius:var(--radius-control); min-height:52px; transition:background .14s var(--ease); }
   .room.on { box-shadow:inset 2px 0 0 var(--accent); }
   .conversation { min-width:0; flex:1; display:flex; flex-direction:column; background:var(--bg); }
-  .conversation #log { transition:opacity .18s var(--ease),transform .18s var(--ease); }
+  .conversation #log { transition:opacity var(--motion-panel) var(--ease),transform var(--motion-panel) var(--ease); }
   .conversation.switching #log { opacity:.35; transform:translateY(4px); }
   .chat-head { min-height:68px; display:flex; align-items:center; justify-content:space-between;
                gap:var(--space-4); padding:var(--space-3) var(--space-6); border-bottom:1px solid var(--border);
@@ -240,6 +240,21 @@
     #contextToggle span { display:none; } header { min-height:48px; padding:6px 10px; }
   }
   @media (prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior:auto!important; transition-duration:0s!important; animation-duration:0s!important; } }
+
+  #profileMenu:not([hidden]) { animation:sheet-in var(--motion-dialog) var(--ease) both; transform-origin:top left; }
+  #profileMenu.closing:not([hidden]) { animation:sheet-out var(--motion-dialog) var(--ease) both; pointer-events:none; }
+  #commandPalette:not([hidden]) { animation:overlay-in var(--motion-dialog) var(--ease) both; }
+  #commandPalette:not([hidden]) .command-sheet { animation:sheet-in var(--motion-dialog) var(--ease) both; }
+  #commandPalette.closing:not([hidden]) { animation:overlay-out var(--motion-dialog) var(--ease) both; pointer-events:none; }
+  #commandPalette.closing:not([hidden]) .command-sheet { animation:sheet-out var(--motion-dialog) var(--ease) both; }
+  #contextPanel:not([hidden]) { animation:sheet-in var(--motion-dialog) var(--ease) both; }
+  #contextPanel.closing:not([hidden]) { animation:sheet-out var(--motion-dialog) var(--ease) both; pointer-events:none; }
+  #login form { animation:sheet-in var(--motion-page) var(--ease) both; }
+  #log > .msg:last-child { animation:page-in var(--motion-panel) var(--ease) both; }
+  .room { transition:background-color var(--motion-fast) var(--ease),
+    color var(--motion-fast) var(--ease),box-shadow var(--motion-panel) var(--ease),
+    transform var(--motion-fast) var(--ease); }
+  .room:active { transform:scale(.985); }
 
   /* The Markdown editor belongs to the existing composer; it shares the send action. */
   #chatFooter { display:flex; flex-direction:column; gap:8px; }

@@ -53,14 +53,24 @@ if (location.protocol !== 'https:' && location.hostname !== 'localhost' &&
 let ws = null;
 const profileTriggerEl = document.getElementById('profileTrigger');
 const profileMenuEl = document.getElementById('profileMenu');
+function closeAnimated(element, finish) {
+  clearTimeout(element.closeTimer);
+  element.classList.add('closing');
+  const delay = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 200;
+  element.closeTimer = setTimeout(() => { element.classList.remove('closing'); finish(); }, delay);
+}
 function closeProfile() {
-  profileMenuEl.hidden = true;
+  if (!profileMenuEl.hidden && !profileMenuEl.classList.contains('closing'))
+    closeAnimated(profileMenuEl, () => { profileMenuEl.hidden = true; });
   profileTriggerEl.setAttribute('aria-expanded', 'false');
 }
 profileTriggerEl.addEventListener('click', () => {
-  profileMenuEl.hidden = !profileMenuEl.hidden;
-  profileTriggerEl.setAttribute('aria-expanded', profileMenuEl.hidden ? 'false' : 'true');
-  if (!profileMenuEl.hidden) document.getElementById('profileAccount').focus();
+  if (!profileMenuEl.hidden && !profileMenuEl.classList.contains('closing')) { closeProfile(); return; }
+  clearTimeout(profileMenuEl.closeTimer);
+  profileMenuEl.classList.remove('closing');
+  profileMenuEl.hidden = false;
+  profileTriggerEl.setAttribute('aria-expanded', 'true');
+  document.getElementById('profileAccount').focus();
 });
 document.addEventListener('click', (e) => {
   if (!profileMenuEl.contains(e.target) && e.target !== profileTriggerEl) closeProfile();
@@ -188,7 +198,8 @@ function trapDialogFocus(dialog, event) {
   }
 }
 function closeCommands() {
-  commandPaletteEl.hidden = true;
+  if (!commandPaletteEl.hidden && !commandPaletteEl.classList.contains('closing'))
+    closeAnimated(commandPaletteEl, () => { commandPaletteEl.hidden = true; });
   if (commandReturnFocus && document.contains(commandReturnFocus)) commandReturnFocus.focus();
 }
 function renderCommands() {
@@ -221,6 +232,8 @@ function renderCommands() {
 }
 function openCommands() {
   if (!loggedIn) return;
+  clearTimeout(commandPaletteEl.closeTimer);
+  commandPaletteEl.classList.remove('closing');
   commandReturnFocus = document.activeElement;
   commandInputEl.value = '';
   commandPaletteEl.hidden = false;
@@ -796,7 +809,7 @@ function connect(host, user, pass, reg) {
       // 切房清屏：网关在 /open 时发这个，避免上一个房间的消息留在屏幕上
       case 'CLEAR':
         logEl.innerHTML = '';
-        requestAnimationFrame(() => document.querySelector('.conversation').classList.remove('switching'));
+        setTimeout(() => document.querySelector('.conversation').classList.remove('switching'), 90);
         break;
       // op 登录后收到 60 秒一次性票据，交给服务端兑换 HttpOnly Cookie。
       case 'ADMINSTATE':
@@ -1070,9 +1083,16 @@ const whereEl = document.getElementById('where');
 const contextPanelEl = document.getElementById('contextPanel');
 const contextToggleEl = document.getElementById('contextToggle');
 contextToggleEl.addEventListener('click', () => {
-  contextPanelEl.hidden = !contextPanelEl.hidden;
-  contextToggleEl.setAttribute('aria-expanded', contextPanelEl.hidden ? 'false' : 'true');
-  if (!contextPanelEl.hidden && loggedIn) send('MEMBERS');
+  if (!contextPanelEl.hidden && !contextPanelEl.classList.contains('closing')) {
+    closeAnimated(contextPanelEl, () => { contextPanelEl.hidden = true; });
+  } else {
+    clearTimeout(contextPanelEl.closeTimer);
+    contextPanelEl.classList.remove('closing');
+    contextPanelEl.hidden = false;
+  }
+  const open = !contextPanelEl.hidden && !contextPanelEl.classList.contains('closing');
+  contextToggleEl.setAttribute('aria-expanded', String(open));
+  if (open && loggedIn) send('MEMBERS');
 });
 document.getElementById('refreshMembers').addEventListener('click', () => {
   if (loggedIn) send('MEMBERS');
@@ -1138,7 +1158,7 @@ document.addEventListener('keydown', (e) => {
     document.getElementById('menu').focus();
   }
   if (e.key === 'Escape' && !contextPanelEl.hidden) {
-    contextPanelEl.hidden = true;
+    closeAnimated(contextPanelEl, () => { contextPanelEl.hidden = true; });
     contextToggleEl.setAttribute('aria-expanded', 'false');
     contextToggleEl.focus();
   }
