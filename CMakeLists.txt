@@ -440,6 +440,8 @@ find_program(DCHAT_NODE_EXECUTABLE node)
 if(DCHAT_NODE_EXECUTABLE)
     add_test(NAME web_ui_templates
              COMMAND "${DCHAT_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/check-ui.js")
+    add_test(NAME web_media_status
+             COMMAND "${DCHAT_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/media-status.js")
 endif()
 find_program(DCHAT_PYTHON3_EXECUTABLE python3)
 if(DCHAT_PYTHON3_EXECUTABLE AND TARGET dchat_webd)

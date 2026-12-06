@@ -53,7 +53,9 @@
   /* 还没取到图：给一块灰底占位（不显示文件名）；取不到就干脆不显示 */
   .inline-img.loading { width:180px; height:120px; background:var(--raised); cursor:progress; }
   .inline-img.failed { display:none; }
-  .img-expired { display:inline-block; color:var(--muted); font-size:12px; padding:6px 0; }
+  .img-expired { display:grid; place-items:center; width:min(180px,100%); min-height:120px;
+                 color:var(--muted); font-size:12px; padding:12px; text-align:center;
+                 border:1px solid var(--border); border-radius:8px; background:var(--surface-secondary); }
   .inline-file { display:inline-flex; align-items:center; gap:6px; background:var(--raised);
                  border:1px solid var(--border); border-radius:8px; padding:5px 9px; margin:4px 0;
                  color:var(--text); text-decoration:none; }
