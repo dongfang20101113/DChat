@@ -114,6 +114,7 @@ avatarFileEl.addEventListener('change', async () => {
   finally { URL.revokeObjectURL(temporary); }
 });
 async function signOut(broadcast = true) {
+  sendState.disconnect();
   credentials = null;
   clearTimeout(reconnectTimer);
   try {
@@ -1003,6 +1004,7 @@ function finishFileProgress(text) {
 
 function connect(host, user, pass, reg) {
   clearTimeout(reconnectTimer);
+  sendState.disconnect();
   if (ws) {
     ws.onopen = null; ws.onmessage = null; ws.onclose = null; ws.onerror = null;
     try { ws.close(); } catch (_) {}
@@ -1046,6 +1048,8 @@ function connect(host, user, pass, reg) {
                        own: f[f.length - 2] === '1', atMe: f[f.length - 1] === '1'});
         break;
       }
+      case 'SEND_ACK': sendState.ack(f[1]); break;
+      case 'SEND_FAIL': sendState.fail(f[1], f.slice(2).join('\t')); break;
       // ---- 左侧会话选择器：网关每秒比对一次，变了才推 ----
       case 'ROOMS':   roomBuf = []; currentRoom = f[2] || ''; updateUnreadIndicator();
         if (loggedIn) changeDraftRoom(viewRoom());
@@ -1179,10 +1183,10 @@ function connect(host, user, pass, reg) {
           for (const id of visibleImageIds) queueImage(id);
           pumpImageQueue();
           window.__MINE__ = f[2] || '';   // 记下自己的昵称，在线名单里要标「这是我」
-          changeDraftRoom(viewRoom());
+          changeDraftRoom(viewRoom() || 'hall');
           document.getElementById('profileName').textContent = window.__MINE__;
           window.DChatAvatar.decorate(profileTriggerEl, window.__MINE__ || '');
-          setComposerEnabled(true); sendEl.disabled = false; pickEl.disabled = false;
+          setComposerEnabled(true); sendEl.disabled = !!sendState.current(); pickEl.disabled = false;
           const micEl = document.getElementById('mic');
           if (micEl) micEl.disabled = false;
           inputEl.focus();
@@ -1199,6 +1203,7 @@ function connect(host, user, pass, reg) {
   };
   ws.onclose = () => {
     if (ws !== socket) return;
+    sendState.disconnect();
     ws = null;
     loggedIn = false;
     setState('已断开', false);
@@ -1329,20 +1334,59 @@ function setComposerEnabled(on) {
 }
 
 let sending = false;
+const sendStatusEl = document.getElementById('sendStatus');
+let sendStatusTimer = null;
+const sendState = window.DChatSendState.create((state, pending, reason) => {
+  clearTimeout(sendStatusTimer);
+  sendEl.disabled = !loggedIn || state === 'sending';
+  sendStatusEl.classList.toggle('failed', state === 'failed');
+  if (state === 'sending') {
+    sendStatusEl.textContent = '发送中，等待服务器确认…';
+    saveDraft();
+  } else if (state === 'failed') {
+    sendStatusEl.textContent = reason || '发送状态未确认，草稿已保留';
+    saveDraft();
+  } else {
+    // Only remove the exact submitted version. Edits made while waiting stay intact.
+    if ((viewRoom() || 'hall') === pending.room) {
+      if (pending.mode === 'markdown' && window.DChatMarkdown.active() &&
+          window.DChatMarkdown.value().trim() === pending.raw) window.DChatMarkdown.clear();
+      if (pending.mode === 'plain' && !window.DChatMarkdown.active() &&
+          composerText() === pending.raw) clearComposer();
+      saveDraft();
+    } else {
+      const draft = window.DChatDraftStore.read(draftUser, pending.room);
+      if (draft && (pending.mode === 'markdown' ? draft.markdown.trim() : draft.plain) === pending.raw) {
+        draft[pending.mode === 'markdown' ? 'markdown' : 'plain'] = '';
+        window.DChatDraftStore.write(draftUser, pending.room, draft);
+      }
+    }
+    sendStatusEl.textContent = '已发送';
+    sendStatusTimer = setTimeout(() => { sendStatusEl.textContent = ''; }, 3000);
+  }
+});
+
+function sendChatText(mode, text) {
+  const room = viewRoom() || 'hall';
+  const pending = sendState.begin(room, mode, text);
+  if (!pending) return;
+  if (!send('SEND\t' + pending.id + '\t' + mode + '\t' + text))
+    sendState.fail(pending.id, '连接不可用，草稿已保留');
+}
 
 /**
  * 发送：附件**到这里才上传**（放进输入框时只是暂存），拿到附件号后
  * 把消息里的占位标记换成真实 id，再把整条消息发出去。
  */
 async function submit() {
-  if (sending) return;
+  if (sending || sendState.current()) return;
   if (window.DChatMarkdown && window.DChatMarkdown.active()) {
     const text = window.DChatMarkdown.value().trim();
     if (!text) return;
-    if (!loggedIn || !send('TEXT\t' + text)) {
+    if (!loggedIn || !ws || ws.readyState !== WebSocket.OPEN) {
       add('err', '连接不可用，Markdown 草稿已保留'); saveDraft(); return;
     }
-    window.DChatMarkdown.clear();
+    sendChatText('markdown', text);
     return;
   }
   const raw = composerText();
@@ -1364,6 +1408,8 @@ async function submit() {
           return;
         }
         text = text.replace(token[0], '[[file:' + id + '|' + token[2] + ']]');
+        const chip = inputEl.querySelector('.chip[data-key="' + token[1] + '"]');
+        if (chip) { chip.dataset.id = id; delete chip.dataset.key; }
         stagedFiles.delete(token[1]);
       }
     } finally {
@@ -1375,9 +1421,12 @@ async function submit() {
   // 在聊天框里直接敲 /cp <新密码>：和「账号」页签走同一条路 —— 先记下新密码，
   // 等服务端回「密码已修改」再把本机记住的那一份换掉。
   notePasswordChange(text);
-  if (!send('INPUT\t' + text)) { add('err', '发送失败，草稿已保留'); saveDraft(); return; }
-  clearComposer();
-  saveDraft();
+  if (text.startsWith('/')) {
+    if (!send('INPUT\t' + text)) { add('err', '指令发送失败，草稿已保留'); saveDraft(); return; }
+    clearComposer(); saveDraft();
+  } else {
+    sendChatText('plain', text);
+  }
 }
 const roomsEl = document.getElementById('rooms');
 const roomItemsEl = document.getElementById('roomItems');

@@ -129,6 +129,30 @@ def main(server_binary, gateway_binary):
             ws.send(f"LOGIN\t{user}\tTest-password-483!\t1")
             ws.until("STATE\t已登录")
             ticket = ws.until("AUTH_TICKET\t").split("\t", 1)[1]
+            ws.send("SEND\tplain1\tplain\tHello from send test")
+            own = ws.until_contains("Hello from send test")
+            assert "Hello from send test" in own and own.endswith("\t1\t0"), own
+            assert ws.until("SEND_ACK\t") == "SEND_ACK\tplain1"
+            # Replaying the same message must not acknowledge a new send.
+            ws.send("INPUT\t/open hall")
+            ws.until("CLEAR")
+            ws.send("SEND\tplain2\tplain\tHello from send test")
+            echoed = 0
+            for _ in range(80):
+                frame = ws.receive()
+                if frame.startswith("SAY\t") and "Hello from send test" in frame:
+                    echoed += 1
+                if frame == "SEND_ACK\tplain2":
+                    break
+            else:
+                raise AssertionError("second send had no confirmation")
+            assert echoed >= 2, "history replay falsely confirmed a pending send"
+            ws.send("SEND\tmd1\tmarkdown\t/this-is-markdown")
+            own = ws.until_contains("/this-is-markdown")
+            assert "/this-is-markdown" in own and own.endswith("\t1\t0"), own
+            assert ws.until("SEND_ACK\t") == "SEND_ACK\tmd1"
+            ws.send("SEND\tbad1\tunknown\twrong mode")
+            assert ws.until("SEND_FAIL\tbad1\t").startswith("SEND_FAIL\tbad1\t")
             ws.send("AVATAR\t" + base64.b64encode(b"<script>bad</script>").decode("ascii"))
             ws.until("ERROR\t头像")
             assert request_http(gateway_port, avatar_path)[0] == 404

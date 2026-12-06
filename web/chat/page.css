@@ -278,6 +278,9 @@
   .composer-row .composer { min-width:0; }
   #mdPick.active { color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); }
   #clearDraft { font-size:12px; color:var(--text-secondary); }
+  #sendStatus:empty { display:none; }
+  #sendStatus { font-size:12px; line-height:1.4; color:var(--text-secondary); }
+  #sendStatus.failed { color:var(--danger-text); }
   .markdown-editor { width:100%; min-width:0; border:1px solid var(--border);
                      border-radius:var(--radius-card); background:var(--raised); overflow:hidden; }
   .markdown-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:4px;
