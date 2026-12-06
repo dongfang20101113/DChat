@@ -302,6 +302,8 @@
   .markdown-editor[data-view="preview"] textarea { display:none; }
   .markdown-editor[data-view="split"] .markdown-workspace { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
   .markdown-editor[data-view="split"] .markdown-preview { border-left:1px solid var(--border); }
+  .markdown-editor:not([hidden]) .markdown-workspace { animation:md-view-in var(--motion-panel) var(--ease) both; }
+  @keyframes md-view-in { from { opacity:.65; } to { opacity:1; } }
   .md-table { border-collapse:collapse; display:block; max-width:100%; overflow-x:auto; margin:8px 0; }
   .md-table th,.md-table td { border:1px solid var(--border); padding:5px 9px; text-align:left; }
   .md-table th { background:var(--surface-secondary); }
