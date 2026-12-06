@@ -155,6 +155,8 @@ public:
     const std::vector<RoomInfo>& Rooms() const { return rooms_; }
     /** 当前会话 id；空 = 还没拿到房间列表（或在跟老服务端说话）。 */
     const std::string& CurrentRoom() const { return currentRoom_; }
+    /** True only while delivering an RHIST entry to the delegate. */
+    bool ReplayingHistory() const { return replayingHistory_; }
     /** 当前会话的成员表，切房间时由 RMEMBERS 重新填。 */
     const std::vector<MemberInfo>& CurrentMembers() const { return members_; }
     /** 最后一次 `/find` 的结果。 */
@@ -255,6 +257,7 @@ private:
     unsigned pendingVersion_ = 0;
     std::string currentRoom_;
     bool roomsCapable_ = false;
+    bool replayingHistory_ = false;
     // 每个房间已经显示到第几条历史。用来给 RHIST 去重：
     // 每次切进一个房间服务端都会把历史重放一遍，**不去重就会越切越长**
     // （同一段历史被追加多次，屏幕上出现好几个「以上是历史消息」）。

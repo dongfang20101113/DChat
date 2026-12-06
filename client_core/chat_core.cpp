@@ -922,7 +922,10 @@ bool ChatCore::HandleRoomLine(const std::string& command, const std::vector<std:
                 if (it != lastHistorySeq_.end() && seq <= it->second) return true;  // 见过，跳过
                 lastHistorySeq_[room] = seq;
             }
+            const bool previousReplay = replayingHistory_;
+            replayingHistory_ = true;
             HandleLine(JoinWords(words, 2));
+            replayingHistory_ = previousReplay;
         }
         return true;
     }

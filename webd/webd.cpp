@@ -479,6 +479,46 @@ public:
             if (!core_->SendMessage(safeText)) SendLine("ERROR\tMarkdown 消息发送失败，请检查连接");
             return;
         }
+        if (command == "send") {
+            const std::size_t first = rest.find('\t');
+            const std::size_t second = first == std::string::npos ? first : rest.find('\t', first + 1);
+            const std::string id = rest.substr(0, first);
+            const std::string mode = first == std::string::npos ? std::string() :
+                rest.substr(first + 1, second == std::string::npos ? second : second - first - 1);
+            const std::string body = second == std::string::npos ? std::string() : rest.substr(second + 1);
+            const bool validId = !id.empty() && id.size() <= 32 &&
+                std::all_of(id.begin(), id.end(), [](unsigned char c) {
+                    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                        (c >= '0' && c <= '9') || c == '-' || c == '_';
+                });
+            if (!validId || (mode != "plain" && mode != "markdown") ||
+                body.empty() || body.size() > 100000) {
+                SendLine("SEND_FAIL\t" + (validId ? id : std::string()) + "\t消息格式或长度无效");
+                return;
+            }
+            if (!core_ || !core_->LoggedIn()) {
+                SendLine("SEND_FAIL\t" + id + "\t连接尚未恢复");
+                return;
+            }
+            // Browser-only request ID: the shared C++ protocol and native clients stay compatible.
+            // An own-message echo means the server accepted and broadcast this text.
+            const std::string safeText = mode == "markdown" && !Trim(body).empty() && Trim(body)[0] == '/'
+                ? std::string("\xE2\x81\xA0") + body : body;
+            {
+                std::lock_guard<std::mutex> lock(pendingSendMutex_);
+                pendingSendId_ = id;
+                pendingSendText_ = safeText;
+                pendingSendRoom_ = core_->CurrentRoom();
+            }
+            if (!core_->SendMessage(safeText)) {
+                {
+                    std::lock_guard<std::mutex> lock(pendingSendMutex_);
+                    if (pendingSendId_ == id) pendingSendId_.clear();
+                }
+                SendLine("SEND_FAIL\t" + id + "\t连接已断开");
+            }
+            return;
+        }
         if (command == "upload") {
             // 浏览器选的文件：UPLOAD \t <文件名> \t <Base64 内容>
             //
@@ -642,10 +682,45 @@ public:
                                    (message.kind == dchat::ChatMessage::Kind::Own ? "1" : "0") + "\t" +
                                    (message.mentionMe ? "1" : "0");
                 SendLine(line);
+                if (message.kind == dchat::ChatMessage::Kind::Own &&
+                    core_ && !core_->ReplayingHistory()) {
+                    std::string confirmed;
+                    {
+                        std::lock_guard<std::mutex> lock(pendingSendMutex_);
+                        // Before ROOMLIST arrives the core has no room ID, while the
+                        // upstream already routes messages to its default hall.
+                        const bool direct = message.text == pendingSendText_ &&
+                            core_ && (pendingSendRoom_.empty() ||
+                                      core_->CurrentRoom() == pendingSendRoom_);
+                        const std::size_t prefix = message.text.size() > pendingSendText_.size()
+                            ? message.text.size() - pendingSendText_.size() : 0;
+                        const bool otherRoom = !pendingSendText_.empty() && prefix > 2 &&
+                            message.text[0] == '[' && message.text[prefix - 2] == ']' &&
+                            message.text[prefix - 1] == ' ' &&
+                            message.text.compare(prefix, pendingSendText_.size(), pendingSendText_) == 0 &&
+                            core_ && core_->CurrentRoom() != pendingSendRoom_;
+                        if (!pendingSendId_.empty() && (direct || otherRoom)) {
+                            confirmed.swap(pendingSendId_);
+                            pendingSendText_.clear();
+                            pendingSendRoom_.clear();
+                        }
+                    }
+                    if (!confirmed.empty()) SendLine("SEND_ACK\t" + confirmed);
+                }
                 return;
             }
             case dchat::ChatMessage::Kind::Error:
                 SendLine("ERROR\t" + message.text);
+                {
+                    std::string rejected;
+                    {
+                        std::lock_guard<std::mutex> lock(pendingSendMutex_);
+                        rejected.swap(pendingSendId_);
+                        pendingSendText_.clear();
+                        pendingSendRoom_.clear();
+                    }
+                    if (!rejected.empty()) SendLine("SEND_FAIL\t" + rejected + "\t服务器拒绝了消息，请检查提示后重试");
+                }
                 return;
             case dchat::ChatMessage::Kind::FileOffer:
                 // 附件卡片：带 isVoice，页面据此画「▶ 播放」还是「⬇ 下载」
@@ -697,6 +772,14 @@ public:
     }
     void OnDisconnected(const std::string& reason) override {
         { std::lock_guard<std::mutex> lock(authMutex_); pendingPassword_.clear(); }
+        std::string pending;
+        {
+            std::lock_guard<std::mutex> lock(pendingSendMutex_);
+            pending.swap(pendingSendId_);
+            pendingSendText_.clear();
+            pendingSendRoom_.clear();
+        }
+        if (!pending.empty()) SendLine("SEND_FAIL\t" + pending + "\t连接已断开，发送结果未确认");
         SendLine("STATE\t未连接\t" + reason);
     }
     // 在线名单：登录后会来一次，有人进/出还会再来。以前这里直接丢掉，
@@ -969,6 +1052,10 @@ private:
     bool secureOrigin_ = false;
     bool resuming_ = false;
     std::mutex authMutex_;
+    std::mutex pendingSendMutex_;
+    std::string pendingSendId_;
+    std::string pendingSendText_;
+    std::string pendingSendRoom_;
     std::string resumeId_;
     std::string pendingUser_;
     std::string activeUser_;
@@ -1084,6 +1171,7 @@ const char* kIndexHtml = R"HTML(<!doctype html>
   <button class="ghost" id="mic" disabled title="按住说话（点一下开始，再点一下发送）" aria-label="录制语音"><svg class="icon"><use href="/assets/icons.svg#i-mic"/></svg></button>
   <button id="send" disabled>发送</button>
   </div>
+  <div id="sendStatus" role="status" aria-live="polite"></div>
 </footer>
   </section>
   <aside id="contextPanel" aria-label="当前会话成员" hidden><div class="context-head"><strong>成员</strong><button id="refreshMembers" class="ghost" title="刷新成员">刷新</button></div><div id="memberItems" class="member-items">登录后可查看当前会话成员。</div></aside>
@@ -1120,6 +1208,7 @@ const char* kIndexHtml = R"HTML(<!doctype html>
 <script src="/assets/chat/avatar.js"></script>
 <script src="/assets/chat/media-status.js"></script>
 <script src="/assets/chat/drafts.js"></script>
+<script src="/assets/chat/send-state.js"></script>
 <script src="/assets/chat/app.js"></script>
 <script src="/assets/chat/markdown-editor.js"></script>
 <!-- ==================== 房间面板 / 语音 / 指令面板 ==================== -->

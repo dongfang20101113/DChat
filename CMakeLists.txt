@@ -446,6 +446,8 @@ if(DCHAT_NODE_EXECUTABLE)
              COMMAND "${DCHAT_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/markdown-toggle.js")
     add_test(NAME web_room_drafts
              COMMAND "${DCHAT_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/drafts.js")
+    add_test(NAME web_send_state
+             COMMAND "${DCHAT_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/send-state.js")
 endif()
 find_program(DCHAT_PYTHON3_EXECUTABLE python3)
 if(DCHAT_PYTHON3_EXECUTABLE AND TARGET dchat_webd)
