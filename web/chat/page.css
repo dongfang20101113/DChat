@@ -159,6 +159,14 @@
           border-radius:var(--radius-control); min-height:52px; transition:background .14s var(--ease); }
   .room.on { box-shadow:inset 2px 0 0 var(--accent); }
   .conversation { min-width:0; flex:1; display:flex; flex-direction:column; background:var(--bg); }
+  .conversation { position:relative; }
+  #newMessages { position:absolute; z-index:3; right:var(--space-6); bottom:72px;
+                 padding:8px 14px; border:1px solid var(--border); border-radius:999px;
+                 background:var(--raised); color:var(--text); box-shadow:0 6px 20px #0003; }
+  #newMessages:hover { border-color:var(--accent); }
+  .unread-divider { align-self:stretch; display:flex; align-items:center; gap:10px;
+                    margin:12px 0; color:var(--accent); font-size:12px; }
+  .unread-divider::before,.unread-divider::after { content:''; flex:1; border-top:1px solid var(--accent); }
   .conversation #log { transition:opacity var(--motion-panel) var(--ease),transform var(--motion-panel) var(--ease); }
   .conversation.switching #log { opacity:.35; transform:translateY(4px); }
   .chat-head { min-height:68px; display:flex; align-items:center; justify-content:space-between;
