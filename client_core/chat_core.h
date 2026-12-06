@@ -81,6 +81,9 @@ class ChatCoreDelegate {
 public:
     virtual ~ChatCoreDelegate() = default;
     virtual void OnChatMessage(const ChatMessage& message) = 0;
+    virtual void OnSessionCreated(const std::string& token) { (void)token; }
+    virtual void OnSessionRevoked() {}
+    virtual void OnSessionChecked(bool valid) { (void)valid; }
     virtual void OnConnected(bool encrypted, const std::string& fingerprint,
                              const TrustDecision& trust) = 0;
     virtual void OnLoggedIn(const std::string& nick) = 0;
@@ -117,6 +120,12 @@ public:
 
     /** 连上并登录（阻塞到握手完成；之后的收发在接收线程里）。 */
     bool Connect(const ConnectOptions& options, std::string* error);
+    bool ConnectWithSession(const ConnectOptions& options, const std::string& token,
+                            std::string* error);
+    bool RevokeSessionToken(const ConnectOptions& options, const std::string& token,
+                            std::string* error);
+    bool CheckSessionToken(const ConnectOptions& options, const std::string& token,
+                           std::string* error);
 
     /**
      * 只连接、先不登录（交互模式用：可能连上了才问用户名密码）。
@@ -140,6 +149,7 @@ public:
 
     /** 发一条聊天消息（会自动走多行转义）。 */
     bool SendMessage(const std::string& text);
+    bool RequestSessionToken();
 
     /** 输入框里回车：本地指令就地处理，其余发给服务器。 */
     void SubmitInput(const std::string& text);

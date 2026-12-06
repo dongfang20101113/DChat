@@ -238,7 +238,10 @@ el('loginForm').addEventListener('submit', (e) => {
   connect(credentials.host, credentials.user, credentials.pass);
 });
 
+let sessionRestoreTimer = null;
 function restoreSession() {
+  clearTimeout(sessionRestoreTimer);
+  sessionRestoreTimer = null;
   if (location.protocol !== 'https:' || credentials) {
     document.body.classList.remove('auth-checking'); return;
   }
@@ -253,6 +256,7 @@ function restoreSession() {
     }
   }).catch(() => {
     el('loginHint').textContent = '暂时无法检查会话；网络恢复后会重试。';
+    if (!credentials) sessionRestoreTimer = setTimeout(restoreSession, 5000);
   }).finally(() => document.body.classList.remove('auth-checking'));
 }
 

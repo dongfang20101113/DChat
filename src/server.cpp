@@ -26,6 +26,7 @@
 #include "history_store.h"
 #include "register_guard.h"
 #include "auth.h"
+#include "session_tokens.h"
 #include "crypto.h"
 #include "file_crypto.h"
 #include "file_transfer.h"
@@ -1241,6 +1242,7 @@ std::vector<BanEntry> g_bans;
 std::mutex g_usersMutex;
 std::vector<dchat::UserRecord> g_users;
 std::string g_usersPath = "dchat-users.txt";
+std::unique_ptr<dchat::SessionTokens> g_sessionTokens;
 
 // 账号文件写入节流 + 已知名字缓存。
 //
@@ -1338,7 +1340,12 @@ int SetAccountPassword(const std::string& name, const std::string& newPassword) 
         std::lock_guard<std::mutex> lock(g_usersMutex);
         if (!dchat::ChangeUserPassword(&g_users, name, newPassword)) return 1;
     }
-    return SaveUsers() ? 0 : 2;
+    if (!SaveUsers()) return 2;
+    // The account salt changes with every password change; old tokens also fail
+    // validation if a session-file write is temporarily unavailable.
+    if (g_sessionTokens && !g_sessionTokens->RevokeUser(name))
+        Log("failed to persist session revocation for account: " + name);
+    return 0;
 }
 
 // 清掉已到期的封禁（调用者需持有 g_banMutex）
@@ -2074,6 +2081,12 @@ void BanMaintenanceLoop() {
         }
         // 登录失败记录也会过期，顺手清掉，免得长期运行时那张表无限增长
         g_loginFails.Sweep();
+        static unsigned sessionSweepSeconds = 0;
+        if (++sessionSweepSeconds >= 300) {
+            sessionSweepSeconds = 0;
+            if (g_sessionTokens && !g_sessionTokens->Sweep(std::time(nullptr)))
+                Log("failed to sweep expired web sessions");
+        }
         // 账号文件的写入被节流了（注册路径不做文件 I/O），这里补写落盘
         FlushUsersIfDirty();
         // 聊天记录同样被节流（最多每秒一次），这里兜底 flush（所有房间一起）
@@ -2688,6 +2701,65 @@ bool HandleLine(const std::shared_ptr<Client>& client, const std::string& line) 
 
         Log("encrypted channel established with " + client->address +
             "（指纹 " + dchat::PublicKeyFingerprint(serverKey.publicKey) + "）");
+        return true;
+    }
+
+    if (msg.command == "SESSION_LOGIN") {
+        if (!client->crypto.active() || !client->nick.empty() || !g_sessionTokens ||
+            !dchat::SessionTokens::ValidToken(msg.rest)) {
+            client->SendLine(Timed("ERROR", "会话无效，请重新登录"));
+            return true;
+        }
+        const int failLimit = CurrentRules().loginFailLimit;
+        if (g_loginFails.IsBlocked(client->ip, failLimit)) {
+            client->SendLine(Timed("ERROR", "登录失败次数过多，请过几分钟再试"));
+            return true;
+        }
+        std::string name, salt;
+        dchat::UserRecord user;
+        if (!g_sessionTokens->Lookup(msg.rest, std::time(nullptr), &name, &salt) ||
+            !UserExists(name, &user) || user.saltHex != salt) {
+            g_loginFails.NoteFailure(client->ip);
+            client->SendLine(Timed("ERROR", "会话已失效，请重新登录"));
+            return true;
+        }
+        g_loginFails.Clear(client->ip);
+        return CompleteLogin(client, name);
+    }
+    if (msg.command == "SESSION_CHECK") {
+        if (!client->crypto.active() || !g_sessionTokens ||
+            !dchat::SessionTokens::ValidToken(msg.rest)) {
+            client->SendLine("SESSION_INVALID");
+            return true;
+        }
+        std::string name, salt;
+        dchat::UserRecord user;
+        const bool valid = g_sessionTokens->Lookup(msg.rest, std::time(nullptr), &name, &salt) &&
+            UserExists(name, &user) && user.saltHex == salt && !IsBanned(name);
+        client->SendLine(valid ? "SESSION_VALID" : "SESSION_INVALID");
+        return true;
+    }
+    if (msg.command == "SESSION_CREATE") {
+        if (!client->crypto.active() || client->nick.empty() || !g_sessionTokens) {
+            client->SendLine(Timed("ERROR", "无法创建安全会话"));
+            return true;
+        }
+        dchat::UserRecord user;
+        if (!UserExists(client->nick, &user)) return true;
+        const std::string token = g_sessionTokens->Issue(user.name, user.saltHex,
+                                                         std::time(nullptr));
+        if (token.empty()) client->SendLine(Timed("ERROR", "安全会话暂时不可用"));
+        else client->SendLine(dchat::BuildLine("SESSION_CREATED", token));
+        return true;
+    }
+    if (msg.command == "SESSION_REVOKE") {
+        if (!client->crypto.active() || !g_sessionTokens ||
+            !dchat::SessionTokens::ValidToken(msg.rest)) {
+            client->SendLine(Timed("ERROR", "无法撤销安全会话"));
+            return true;
+        }
+        if (g_sessionTokens->Revoke(msg.rest)) client->SendLine("SESSION_REVOKED");
+        else client->SendLine(Timed("ERROR", "无法保存会话撤销状态"));
         return true;
     }
 
@@ -4505,6 +4577,11 @@ int main(int argc, char** argv) {
     }
     LoadUsers();
     Log("accounts file: " + g_usersPath + "（密码以加盐哈希保存，不存明文）");
+    g_sessionTokens = std::make_unique<dchat::SessionTokens>(g_usersPath + ".sessions");
+    if (!g_sessionTokens->Load(std::time(nullptr))) {
+        Log("web session file invalid or unreadable; persistent sessions disabled");
+        g_sessionTokens.reset();
+    }
     LoadRules();
     LoadStoredFiles();
     // 管理员名单也要读回来——否则每次重启都得重新 /op 一遍，

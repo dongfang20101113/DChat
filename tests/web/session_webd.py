@@ -166,6 +166,11 @@ def main(server_binary, gateway_binary):
             cookie = headers["Set-Cookie"]
             assert all(flag in cookie for flag in ("HttpOnly", "Secure", "SameSite=Strict"))
             session_id = cookie.split(";", 1)[0].split("=", 1)[1]
+            session_file = os.path.join(home, "users.txt.sessions")
+            with open(session_file, "r", encoding="utf-8") as stored:
+                assert session_id not in stored.read(), "raw session token reached disk"
+            if os.name != "nt":
+                assert os.stat(session_file).st_mode & 0o077 == 0, "session file is world-readable"
             assert request_http(gateway_port, "/auth/session", "POST", origin,
                         "ticket=" + ticket)[0] == 403  # ticket cannot be replayed
             assert b'true' in request_http(gateway_port, "/auth/state", headers={
@@ -180,12 +185,35 @@ def main(server_binary, gateway_binary):
             # A page reload closes its old socket before the new one resumes.
             ws.close()
             time.sleep(0.2)
+            gateway.terminate()
+            gateway.wait(timeout=3)
+            gateway = subprocess.Popen([gateway_binary, "--bind", "127.0.0.1", "--port",
+                str(gateway_port), "--server", f"127.0.0.1:{server_port}", "--dl", home],
+                cwd=home, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            wait_port(gateway_port)
+            assert b'true' in request_http(gateway_port, "/auth/state", headers={
+                "Cookie": "dchat_session=" + session_id})[2], "gateway restart lost session"
+            server.terminate()
+            server.wait(timeout=3)
+            assert request_http(gateway_port, "/auth/state", headers={
+                "Cookie": "dchat_session=" + session_id})[0] == 503
+            status, headers, _ = request_http(gateway_port, "/auth/logout", "POST", {
+                **origin, "Cookie": "dchat_session=" + session_id})
+            assert status == 503 and "Set-Cookie" not in headers, "network loss cleared session"
+            server = subprocess.Popen([server_binary, "--bind", "127.0.0.1", "--port",
+                str(server_port), "--users", os.path.join(home, "users.txt")],
+                cwd=home, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            wait_port(server_port)
+            assert b'true' in request_http(gateway_port, "/auth/state", headers={
+                "Cookie": "dchat_session=" + session_id})[2], "server restart lost session"
             resumed = WebSocket(gateway_port, session_id)
             resumed.send("RESUME")
             resumed.until("STATE\t已登录")
             resumed.send("INPUT\t/cp New-password-482!")
             resumed.until_contains("密码已修改")
-            resumed.send("REKEY\tNew-password-482!")
+            assert b'false' in request_http(gateway_port, "/auth/state", headers={
+                "Cookie": "dchat_session=" + session_id})[2], "password change left old session valid"
+            resumed.send("REKEY")
             new_ticket = resumed.until("AUTH_TICKET\t").split("\t", 1)[1]
             new_cookie = request_http(gateway_port, "/auth/session", "POST", origin,
                                       "ticket=" + new_ticket)[1]["Set-Cookie"]
