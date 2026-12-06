@@ -79,6 +79,44 @@ bool ChatCore::Connect(const ConnectOptions& options, std::string* error) {
     return true;
 }
 
+bool ChatCore::ConnectWithSession(const ConnectOptions& options, const std::string& token,
+                                  std::string* error) {
+    if (!ConnectOnly(options, error)) return false;
+    if (!connection_.Encrypted() || token.size() != 64) {
+        if (error) *error = "安全会话要求加密连接";
+        connection_.Close();
+        return false;
+    }
+    if (!connection_.SendLine(BuildLine("SESSION_LOGIN", token))) {
+        if (error) *error = "会话登录请求发送失败";
+        connection_.Close();
+        return false;
+    }
+    return true;
+}
+
+bool ChatCore::RevokeSessionToken(const ConnectOptions& options, const std::string& token,
+                                  std::string* error) {
+    if (!ConnectOnly(options, error)) return false;
+    if (!connection_.Encrypted() || token.size() != 64) {
+        if (error) *error = "会话撤销要求加密连接";
+        connection_.Close();
+        return false;
+    }
+    return connection_.SendLine(BuildLine("SESSION_REVOKE", token));
+}
+
+bool ChatCore::CheckSessionToken(const ConnectOptions& options, const std::string& token,
+                                 std::string* error) {
+    if (!ConnectOnly(options, error)) return false;
+    if (!connection_.Encrypted() || token.size() != 64) {
+        if (error) *error = "会话检查要求加密连接";
+        connection_.Close();
+        return false;
+    }
+    return connection_.SendLine(BuildLine("SESSION_CHECK", token));
+}
+
 bool ChatCore::ConnectOnly(const ConnectOptions& options, std::string* error) {
     host_ = options.host;
     port_ = options.port;
@@ -185,6 +223,7 @@ void ChatCore::HandleLine(const std::string& line) {
     }
     if (message.command == "LOGGEDIN") {
         if (!words.empty()) selfNick_ = words[0];
+        pendingPassword_.clear();
         // 声明多会话能力。服务端收到这条才会发 ROOMLIST / RINFO 这些；
         // 不声明就一直是"只有大厅"的老样子 —— **这也正是老客户端零影响的由来**。
         connection_.SendLine(BuildLine("FEATURES", "rooms1"));
@@ -197,6 +236,18 @@ void ChatCore::HandleLine(const std::string& line) {
             if (words[i] != selfNick_) onlineNicks_.push_back(words[i]);
         }
         if (delegate_) delegate_->OnOnlineNicks(onlineNicks_);
+        return;
+    }
+    if (message.command == "SESSION_CREATED") {
+        if (delegate_ && !words.empty()) delegate_->OnSessionCreated(words[0]);
+        return;
+    }
+    if (message.command == "SESSION_REVOKED") {
+        if (delegate_) delegate_->OnSessionRevoked();
+        return;
+    }
+    if (message.command == "SESSION_VALID" || message.command == "SESSION_INVALID") {
+        if (delegate_) delegate_->OnSessionChecked(message.command == "SESSION_VALID");
         return;
     }
     if (message.command == "KNOWN") {
@@ -283,6 +334,11 @@ bool ChatCore::SendMessage(const std::string& text) {
     if (text.empty()) return false;
     // EscapeText 处理多行：协议是行式的，真换行必须转义，否则一条消息会被拆成多条命令
     return connection_.SendLine(BuildLine("MSG", EscapeText(text)));
+}
+
+bool ChatCore::RequestSessionToken() {
+    return !selfNick_.empty() && connection_.Encrypted() &&
+        connection_.SendLine(BuildLine("SESSION_CREATE"));
 }
 
 void ChatCore::SetColorEnabled(bool enabled) {

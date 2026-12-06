@@ -114,6 +114,12 @@ avatarFileEl.addEventListener('change', async () => {
   finally { URL.revokeObjectURL(temporary); }
 });
 async function signOut(broadcast = true) {
+  let revoked = false;
+  try { revoked = await window.DChatAuth.logout(); } catch (_) {}
+  if (!revoked) {
+    add('err', '退出登录暂时失败，请检查网络后重试');
+    return;
+  }
   sendState.disconnect();
   credentials = null;
   reconnect.stop();
@@ -125,7 +131,6 @@ async function signOut(broadcast = true) {
   } catch (_) {}
   if (ws) { ws.onclose = null; ws.close(); ws = null; }
   fetch('/admin/logout', {method:'POST', keepalive:true}).catch(() => {});
-  await window.DChatAuth.logout().catch(() => {});
   location.reload();
 }
 document.getElementById('profileLogout').addEventListener('click', () => {
@@ -1120,7 +1125,7 @@ function connect(host, user, pass, reg) {
               // 断开重连用内存里的那份，自动登录用 localStorage 里的那份，两份都要换
               if (credentials) credentials.pass = pendingNewPass;
               if (credentials) credentials.resume = false;
-              send('REKEY\t' + pendingNewPass);
+              send('REKEY');
               localStorage.removeItem('dchat_login');
               add('sys', '当前连接的密码已更新');
               pendingNewPass = '';
@@ -1261,8 +1266,11 @@ document.getElementById('loginForm').addEventListener('submit', (e) => {
   connect(host, user, pass, reg);
 });
 
-// 打开页面时恢复昵称，但密码必须重新输入。
+let sessionRestoreTimer = null;
+// 打开页面时恢复昵称；HTTPS Cookie 有效时自动恢复会话。
 function restoreSession() {
+  clearTimeout(sessionRestoreTimer);
+  sessionRestoreTimer = null;
   if (location.protocol !== 'https:' || credentials) {
     document.body.classList.remove('auth-checking');
     return;
@@ -1278,6 +1286,7 @@ function restoreSession() {
     }
   }).catch(() => {
     document.getElementById('transportNote').textContent = '暂时无法检查会话；网络恢复后会重试。';
+    if (!credentials) sessionRestoreTimer = setTimeout(restoreSession, 5000);
   }).finally(() => document.body.classList.remove('auth-checking'));
 }
 

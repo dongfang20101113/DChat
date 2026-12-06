@@ -30,7 +30,7 @@ else()
     set(DCHAT_CRYPTO_BACKEND src/crypto_backend_openssl.cpp)
 endif()
 
-add_library(dchat_protocol STATIC src/socket_util.cpp src/protocol.cpp src/render.cpp src/input_history.cpp src/server_command.cpp src/auth.cpp src/file_transfer.cpp src/server_rules.cpp src/register_guard.cpp src/history_store.cpp src/room.cpp src/room_registry.cpp src/crypto.cpp ${DCHAT_CRYPTO_BACKEND})
+add_library(dchat_protocol STATIC src/socket_util.cpp src/protocol.cpp src/render.cpp src/input_history.cpp src/server_command.cpp src/auth.cpp src/session_tokens.cpp src/file_transfer.cpp src/server_rules.cpp src/register_guard.cpp src/history_store.cpp src/room.cpp src/room_registry.cpp src/crypto.cpp ${DCHAT_CRYPTO_BACKEND})
 target_include_directories(dchat_protocol PUBLIC src)
 # 密码学后端各自要链的系统库：
 #   Windows 用系统自带的 CNG（bcrypt.dll）
@@ -429,6 +429,10 @@ foreach(target_name dchat_client dchat_ui test_rounded test_bubble test_image_pr
     endif()
 endforeach()
 enable_testing()
+
+add_executable(test_session_tokens tests/test_session_tokens.cpp)
+target_link_libraries(test_session_tokens PRIVATE dchat_protocol)
+add_test(NAME session_tokens_tests COMMAND test_session_tokens)
 
 if(TARGET dchat_webd)
     add_executable(test_web_security tests/test_web_security.cpp)

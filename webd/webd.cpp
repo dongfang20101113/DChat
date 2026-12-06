@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -229,17 +230,19 @@ std::string DownloadedPath(const std::string& id, const std::string& ticket) {
     return std::string();
 }
 
-// Browser sessions are opaque, HTTPS-only cookies. Credentials stay in gateway memory
-// for at most 12 hours and are revalidated by the upstream server on every resume.
-struct WebLogin {
-    std::string user;
-    std::string password;
+// The gateway keeps only short-lived one-time exchange tickets. The long-lived
+// cookie is a server-issued bearer token; its digest is persisted upstream.
+struct WebTicket {
+    std::string token;
     std::time_t expires = 0;
 };
 std::mutex g_webLoginMutex;
-std::map<std::string, WebLogin> g_webLogins;
-std::map<std::string, WebLogin> g_webTickets;
-constexpr int kWebLoginSeconds = 12 * 3600;
+std::map<std::string, WebTicket> g_webTickets;
+bool IsSessionCookie(const std::string& token) {
+    return token.size() == 64 && std::all_of(token.begin(), token.end(), [](char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+    });
+}
 
 std::string RandomWebId() {
     std::vector<unsigned char> bytes;
@@ -249,7 +252,8 @@ std::string RandomWebId() {
     for (unsigned char byte : bytes) { id += hex[byte >> 4]; id += hex[byte & 15]; }
     return id;
 }
-std::string MintWebTicket(const std::string& user, const std::string& password) {
+std::string MintWebTicket(const std::string& token) {
+    if (!IsSessionCookie(token)) return {};
     const std::string ticket = RandomWebId();
     if (ticket.empty()) return {};
     const std::time_t now = std::time(nullptr);
@@ -257,35 +261,18 @@ std::string MintWebTicket(const std::string& user, const std::string& password) 
     for (auto it = g_webTickets.begin(); it != g_webTickets.end();) {
         if (it->second.expires <= now) it = g_webTickets.erase(it); else ++it;
     }
-    for (auto it = g_webLogins.begin(); it != g_webLogins.end();) {
-        if (it->second.expires <= now) it = g_webLogins.erase(it); else ++it;
-    }
-    if (g_webTickets.size() >= 1024 || g_webLogins.size() >= 4096) return {};
-    g_webTickets[ticket] = {user, password, now + 60};
+    if (g_webTickets.size() >= 1024) return {};
+    g_webTickets[ticket] = {token, now + 60};
     return ticket;
 }
 std::string RedeemWebTicket(const std::string& ticket) {
-    const std::string id = RandomWebId();
-    if (id.empty()) return {};
     const std::time_t now = std::time(nullptr);
     std::lock_guard<std::mutex> lock(g_webLoginMutex);
     const auto it = g_webTickets.find(ticket);
     if (it == g_webTickets.end() || it->second.expires <= now) return {};
-    g_webLogins[id] = {it->second.user, it->second.password, now + kWebLoginSeconds};
+    const std::string token = it->second.token;
     g_webTickets.erase(it);  // one-time exchange
-    return id;
-}
-bool WebSessionCredentials(const std::string& id, WebLogin* result) {
-    std::lock_guard<std::mutex> lock(g_webLoginMutex);
-    const auto it = g_webLogins.find(id);
-    if (it == g_webLogins.end()) return false;
-    if (it->second.expires <= std::time(nullptr)) { g_webLogins.erase(it); return false; }
-    if (result) *result = it->second;
-    return true;
-}
-void RevokeWebSession(const std::string& id) {
-    std::lock_guard<std::mutex> lock(g_webLoginMutex);
-    g_webLogins.erase(id);
+    return token;
 }
 std::string CookieValue(const std::string& headLower, const std::string& head,
                         const std::string& name);
@@ -413,21 +400,16 @@ public:
             return;
         }
         if (command == "resume") {
-            WebLogin saved;
-            if (!secureOrigin_ || !WebSessionCredentials(resumeId_, &saved)) {
+            if (!secureOrigin_ || !IsSessionCookie(resumeId_)) {
                 SendLine("AUTH_REQUIRED");
                 return;
             }
-            DoLogin(saved.user, saved.password, false, true);
+            DoSessionResume(resumeId_);
             return;
         }
         if (command == "rekey") {
-            if (!secureOrigin_ || !core_ || !core_->LoggedIn() || rest.empty() ||
-                rest.size() > 256 || rest.find('\t') != std::string::npos) return;
-            std::string user;
-            { std::lock_guard<std::mutex> lock(authMutex_); user = pendingUser_; }
-            const std::string ticket = MintWebTicket(user, rest);
-            if (!ticket.empty()) SendLine("AUTH_TICKET\t" + ticket);
+            if (secureOrigin_ && core_ && core_->LoggedIn() && !core_->RequestSessionToken())
+                SendLine("ERROR\t安全会话暂时不可用");
             return;
         }
         if (command == "avatar") {
@@ -710,6 +692,11 @@ public:
                 return;
             }
             case dchat::ChatMessage::Kind::Error:
+                if (resuming_ && core_ && !core_->LoggedIn() &&
+                    message.text.find("会话已失效") != std::string::npos) {
+                    SendLine("AUTH_REQUIRED");
+                    return;
+                }
                 SendLine("ERROR\t" + message.text);
                 {
                     std::string rejected;
@@ -742,19 +729,15 @@ public:
     }
     void OnLoggedIn(const std::string& nick) override {
         SendLine("STATE\t已登录\t" + nick);
-        std::string user, password;
         bool resuming = false;
         {
             std::lock_guard<std::mutex> lock(authMutex_);
-            user = pendingUser_;
             activeUser_ = nick;
-            password.swap(pendingPassword_);
+            pendingPassword_.clear();
             resuming = resuming_;
         }
-        if (secureOrigin_ && !resuming && !user.empty()) {
-            const std::string ticket = MintWebTicket(user, password);
-            if (!ticket.empty()) SendLine("AUTH_TICKET\t" + ticket);
-        }
+        if (secureOrigin_ && !resuming && core_ && !core_->RequestSessionToken())
+            SendLine("ERROR\t安全会话暂时不可用");
         // ---- 登录成功才判 op ----
         //
         // 「有且仅有该用户能访问 /admin」就落在这一段：
@@ -769,6 +752,11 @@ public:
         } else {
             SendLine(std::string("ADMINSTATE\t0"));
         }
+    }
+    void OnSessionCreated(const std::string& token) override {
+        if (!secureOrigin_) return;
+        const std::string ticket = MintWebTicket(token);
+        if (!ticket.empty()) SendLine("AUTH_TICKET\t" + ticket);
     }
     void OnDisconnected(const std::string& reason) override {
         { std::lock_guard<std::mutex> lock(authMutex_); pendingPassword_.clear(); }
@@ -1038,6 +1026,27 @@ private:
             std::fflush(stderr);
             SendLine("ERROR\t连接失败：" + error);
             SendLine(std::string("STATE\t未连接\t连接失败"));
+            core_.reset();
+        }
+    }
+
+    void DoSessionResume(const std::string& token) {
+        {
+            std::lock_guard<std::mutex> lock(authMutex_);
+            pendingUser_.clear();
+            pendingPassword_.clear();
+            resuming_ = true;
+        }
+        if (core_) { core_->Disconnect(); core_.reset(); }
+        core_ = std::make_unique<dchat::ChatCore>(this);
+        dchat::ConnectOptions options;
+        options.host = serverHost_;
+        options.port = serverPort_;
+        std::string error;
+        SendLine("STATE\t连接中\t正在恢复会话");
+        if (!core_->ConnectWithSession(options, token, &error)) {
+            SendLine("ERROR\t会话恢复失败：" + error);
+            SendLine("STATE\t未连接\t会话恢复失败");
             core_.reset();
         }
     }
@@ -2481,6 +2490,60 @@ std::string CookieValue(const std::string& headLower, const std::string& head,
     return Trim(line.substr(begin, stop - begin));
 }
 
+enum class SessionProbeResult { Valid, Invalid, Unavailable };
+class SessionProbeDelegate final : public dchat::ChatCoreDelegate {
+public:
+    void OnChatMessage(const dchat::ChatMessage& message) override {
+        if (message.kind == dchat::ChatMessage::Kind::Error) Finish(false, false);
+    }
+    void OnConnected(bool, const std::string&, const dchat::TrustDecision&) override {}
+    void OnLoggedIn(const std::string&) override {}
+    void OnDisconnected(const std::string&) override { Finish(false, false); }
+    void OnOnlineNicks(const std::vector<std::string>&) override {}
+    void OnTransferProgress(const std::string&) override {}
+    void OnColorSettingChanged(bool, const std::string&) override {}
+    void OnVoiceCommand(const std::string&) override {}
+    void OnSessionChecked(bool valid) override { Finish(true, valid); }
+    void OnSessionRevoked() override { Finish(true, true); }
+    SessionProbeResult Wait() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        if (!condition_.wait_for(lock, std::chrono::seconds(3), [&] { return done_; }))
+            return SessionProbeResult::Unavailable;
+        return completed_ ? (valid_ ? SessionProbeResult::Valid : SessionProbeResult::Invalid)
+                          : SessionProbeResult::Unavailable;
+    }
+private:
+    void Finish(bool completed, bool valid) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (done_) return;
+        done_ = true;
+        completed_ = completed;
+        valid_ = valid;
+        condition_.notify_all();
+    }
+    std::mutex mutex_;
+    std::condition_variable condition_;
+    bool done_ = false;
+    bool completed_ = false;
+    bool valid_ = false;
+};
+
+SessionProbeResult ProbeSession(const std::string& token, bool revoke) {
+    if (!IsSessionCookie(token)) return SessionProbeResult::Invalid;
+    SessionProbeDelegate delegate;
+    dchat::ChatCore core(&delegate);
+    dchat::ConnectOptions options;
+    options.host = g_config.serverHost;
+    options.port = g_config.serverPort;
+    std::string error;
+    const bool started = revoke ? core.RevokeSessionToken(options, token, &error)
+                                 : core.CheckSessionToken(options, token, &error);
+    if (!started) return SessionProbeResult::Unavailable;
+    const SessionProbeResult result = delegate.Wait();
+    core.Disconnect();
+    return result;
+}
+
 void ServeWebAuth(dchat::sock::Handle handle, const std::string& request) {
     const std::size_t boundary = request.find("\r\n\r\n");
     const std::string head = request.substr(0, boundary);
@@ -2512,7 +2575,10 @@ void ServeWebAuth(dchat::sock::Handle handle, const std::string& request) {
     };
     const std::string cookie = CookieValue(lower, head, "dchat_session");
     if (path == "/auth/state" && method == "GET") {
-        send("200 OK", "", WebSessionCredentials(cookie, nullptr) ?
+        const SessionProbeResult result = ProbeSession(cookie, false);
+        if (result == SessionProbeResult::Unavailable)
+            send("503 Service Unavailable", "", "{\"error\":\"session check unavailable\"}");
+        else send("200 OK", "", result == SessionProbeResult::Valid ?
             "{\"authenticated\":true}" : "{\"authenticated\":false}");
         return;
     }
@@ -2534,7 +2600,10 @@ void ServeWebAuth(dchat::sock::Handle handle, const std::string& request) {
         return;
     }
     if (path == "/auth/logout") {
-        RevokeWebSession(cookie);
+        if (ProbeSession(cookie, true) == SessionProbeResult::Unavailable) {
+            send("503 Service Unavailable", "", "{\"error\":\"session revoke unavailable\"}");
+            return;
+        }
         send("204 No Content", "Set-Cookie: dchat_session=; Path=/; HttpOnly; Secure; "
              "SameSite=Strict; Max-Age=0\r\n", "");
         return;
