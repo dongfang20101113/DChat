@@ -1116,6 +1116,7 @@ const char* kIndexHtml = R"HTML(<!doctype html>
 <header>
   <button id="menu" title="会话列表" aria-label="打开会话列表" aria-expanded="false" aria-controls="rooms"><svg class="icon"><use href="/assets/icons.svg#i-menu"/></svg></button>
   <b>DChat</b><span class="brand-note">Beyond Conversation.</span><span id="state" role="status">未连接</span>
+  <button id="retryConnection" class="ghost" type="button" hidden>重试连接</button>
   <span class="u-inline-2"></span>
   <label for="themeMode" class="sr-only">界面主题</label>
   <select id="themeMode" aria-label="界面主题"><option value="system">跟随系统</option><option value="dark">深色</option><option value="light">浅色</option></select>
@@ -1209,6 +1210,7 @@ const char* kIndexHtml = R"HTML(<!doctype html>
 <script src="/assets/chat/media-status.js"></script>
 <script src="/assets/chat/drafts.js"></script>
 <script src="/assets/chat/send-state.js"></script>
+<script src="/assets/chat/reconnect.js"></script>
 <script src="/assets/chat/app.js"></script>
 <script src="/assets/chat/markdown-editor.js"></script>
 <!-- ==================== 房间面板 / 语音 / 指令面板 ==================== -->
