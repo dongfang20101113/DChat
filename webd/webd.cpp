@@ -1115,6 +1115,7 @@ const char* kIndexHtml = R"HTML(<!doctype html>
 <meta id="dchatConfig" data-room="__ROOM_ID__" data-upload-mb="__UPLOAD_MB__" data-chat-color="__CHATCOLOR__">
 <script src="/assets/auth.js"></script>
 <script src="/assets/chat/avatar.js"></script>
+<script src="/assets/chat/media-status.js"></script>
 <script src="/assets/chat/app.js"></script>
 <script src="/assets/chat/markdown-editor.js"></script>
 <!-- ==================== 房间面板 / 语音 / 指令面板 ==================== -->

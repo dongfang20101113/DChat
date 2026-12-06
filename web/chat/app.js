@@ -413,7 +413,37 @@ const imageRequested = new Set();
 const imageFailed = new Set();
 /** 取图队列：串行，最多一条 /get 在飞 */
 const imageQueue = [];
+const visibleImageIds = new Set();
 let imageBusy = false;
+let imageQueueTimer = null;
+const imageLoadTimers = new Map();
+const imageCheckPending = new WeakSet();
+const imageObserver = typeof IntersectionObserver === 'function' ? new IntersectionObserver((entries) => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting || imageCheckPending.has(entry.target)) continue;
+    const img = entry.target;
+    imageCheckPending.add(img);
+    // History is replayed while the view follows the bottom. Wait until it settles
+    // so pictures that only passed through the viewport are not downloaded.
+    setTimeout(() => {
+      imageCheckPending.delete(img);
+      if (!img.isConnected || !img.classList.contains('loading')) return;
+      const box = img.getBoundingClientRect(), view = logEl.getBoundingClientRect();
+      if (box.bottom < view.top - 160 || box.top > view.bottom + 160) return;
+      imageObserver.unobserve(img);
+      const id = img.dataset.fileId;
+      visibleImageIds.add(id);
+      queueImage(id);
+    }, 600);
+  }
+}, {root: logEl, rootMargin: '160px'}) : null;
+
+function queueImage(id) {
+  if (imageFailed.has(id) || imageRequested.has(id) || !imageWaiters.has(id)) return;
+  imageRequested.add(id);
+  imageQueue.push(id);
+  pumpImageQueue();
+}
 
 /**
  * 图片预览的取图流程：
@@ -432,38 +462,33 @@ function wireImage(img, id) {
   const list = imageWaiters.get(id) || [];
   list.push(img);
   imageWaiters.set(id, list);
-  // ⚠️ 串行取图，一次只放一条 /get 出去。
-  // 以前是每条消息一渲染就立刻发：历史里有十几张图 = 十几条 /get 同时打过去，
-  // 会话被打到断线重连，用户看到的就是"消息发不出去"。
   if (imageFailed.has(id)) { failImages(id, '图片已过期'); return; }
-  if (!imageRequested.has(id)) {
-    imageRequested.add(id);
-    imageQueue.push(id);
-    pumpImageQueue();
-  }
-  setTimeout(() => {
-    if (img.classList.contains('loading')) img.classList.add('failed');
-  }, 15000);
+  img.dataset.fileId = id;
+  if (imageObserver) imageObserver.observe(img);
+  else { visibleImageIds.add(id); queueImage(id); }
 }
 
 /** 串行取图：上一条 /get 发出 4 秒后才放下一条。 */
 function pumpImageQueue() {
-  if (imageBusy || !imageQueue.length) return;
+  if (imageBusy || !imageQueue.length || !loggedIn || !ws || ws.readyState !== WebSocket.OPEN) return;
   const id = imageQueue.shift();
   imageBusy = true;
   send('INPUT\t/get ' + id);
-  setTimeout(() => { imageBusy = false; pumpImageQueue(); }, 4000);
+  imageLoadTimers.set(id, setTimeout(() => failImages(id, '图片暂时无法加载'), 65000));
+  imageQueueTimer = setTimeout(() => {
+    imageBusy = false; imageQueueTimer = null; pumpImageQueue();
+  }, 4000);
 }
 
 /** 取不到（过期/被清）：把占位换成一句灰字，别留一个空框给用户猜。 */
 function failImages(id, note) {
   imageFailed.add(id);      // 以后不再为这个附件发 /get
+  clearTimeout(imageLoadTimers.get(id)); imageLoadTimers.delete(id);
   const list = imageWaiters.get(id);
-  imageBusy = false;
-  pumpImageQueue();
   if (!list || !list.length) return;
   imageWaiters.delete(id);
   for (const img of list) {
+    if (imageObserver) imageObserver.unobserve(img);
     img.classList.remove('loading');
     img.classList.add('failed');
     const tip = document.createElement('span');
@@ -472,18 +497,26 @@ function failImages(id, note) {
     if (img.parentNode) img.parentNode.insertBefore(tip, img.nextSibling);
   }
 }
+function cleanServerText(text) {
+  return window.DChatMediaStatus.clean(text);
+}
+function backgroundImageFailure(text) {
+  const id = window.DChatMediaStatus.failedId(text);
+  if (!id || !imageRequested.has(id) || pendingFileLinks.has(id)) return false;
+  failImages(id, '图片已过期');
+  return true;
+}
 /** FILE 帧到了：把等这张图的 <img> 一次性点亮。 */
 function revealImages(id) {
   const list = imageWaiters.get(id);
   if (!list || !list.length) return false;
   fileUrl(id).then((url) => {
+    clearTimeout(imageLoadTimers.get(id)); imageLoadTimers.delete(id);
     imageWaiters.delete(id);
-    imageBusy = false;
     for (const img of list) {
       img.classList.remove('loading', 'failed');
       img.src = url;
     }
-    pumpImageQueue();
   }).catch(() => failImages(id, '图片读取失败，请重试'));
   return true;
 }
@@ -926,6 +959,10 @@ function connect(host, user, pass, reg) {
       case 'CLEAR':
         logEl.innerHTML = '';
         inlineAttachmentIds.clear(); attachmentOfferRows.clear();
+        if (imageObserver) for (const list of imageWaiters.values()) for (const img of list) imageObserver.unobserve(img);
+        imageWaiters.clear(); visibleImageIds.clear(); imageQueue.length = 0;
+        for (const timer of imageLoadTimers.values()) clearTimeout(timer);
+        imageLoadTimers.clear(); clearTimeout(imageQueueTimer); imageQueueTimer = null; imageBusy = false;
         setTimeout(() => document.querySelector('.conversation').classList.remove('switching'), 90);
         break;
       // op 登录后收到 60 秒一次性票据，交给服务端兑换 HttpOnly Cookie。
@@ -947,8 +984,7 @@ function connect(host, user, pass, reg) {
         // 上传完成时，服务端只会给**上传者自己**发这条提示（附件卡片推给的是房间里
         // 其他成员），所以这次上传的附件号要在这儿认领，交回给 submit 等的 Promise。
         // 附件过期/服务端清掉了：把等这张图的占位换成一句灰字
-        const failedGet = /附件下载失败：([A-Za-z0-9_-]+)/.exec(f[1] || '');
-        if (failedGet) failImages(failedGet[1], '图片已过期');
+        if (backgroundImageFailure(f[1])) break;
         if (uploadWaiters.length) {
           // 两种提示都要认：文件已上传（id=F7），可以 /get F7 下载 和
           // 📎 文件 xxx (15.7 KB) id=F7 （/get F7 下载）
@@ -979,22 +1015,25 @@ function connect(host, user, pass, reg) {
             }
           } catch (e) { /* 隐私模式忽略 */ }
         }
-        add('sys', f[1]);
+        add('sys', cleanServerText(f[1]));
         break;
       }
       case 'ERROR':
-        add('err', f[1]);
+        if (backgroundImageFailure(f[1])) break;
+        add('err', cleanServerText(f[1]));
         pendingNewPass = '';
         onLoginRejected(f[1]);  // 登录阶段的拒绝要停掉自动重连（否则无限重试）
         break;
       case 'INFO': {
+        const fetching = window.DChatMediaStatus.fetchingId(f[1]);
+        if (fetching && imageRequested.has(fetching) && !pendingFileLinks.has(fetching)) break;
         // 下载进度（"接收 名字 42%"）以前是每条 INFO 加一行 —— 一个 10 MB 的附件
         // 就是一百行"接收 xxx 18%"，把聊天记录冲得看不见。改成**同一行原地更新**，
         // 下完就把它换成最终结果。
         if (showFileProgress(f[1])) break;
         const finalText = finishFileProgress(f[1]);
         if (finalText) { add('sys', finalText); break; }
-        add('sys', f[1]);
+        add('sys', cleanServerText(f[1]));
         break;
       }
       case 'FILE': {
@@ -1016,7 +1055,8 @@ function connect(host, user, pass, reg) {
         finishFileProgress('');
         // 这是在等预览图的附件：把图片点亮就收工，别再多插一行下载链接
         //（以前这里无条件插链接，图片那条链路其实一直没等到"文件已就绪"的信号）
-        if (imageReady || voiceReady || inlineAttachmentIds.has(f[1]) || attachmentOfferRows.has(f[1])) break;
+        if (imageReady || voiceReady || imageRequested.has(f[1]) ||
+            inlineAttachmentIds.has(f[1]) || attachmentOfferRows.has(f[1])) break;
         const d = document.createElement('div');
         d.className = 'row sys';
         const a = document.createElement('a');
@@ -1034,9 +1074,7 @@ function connect(host, user, pass, reg) {
         loggedIn = (f[1] === '已登录');
         if (loggedIn) {
           reconnectDelay = 2000;
-          for (const id of imageWaiters.keys()) {
-            if (!imageRequested.has(id)) { imageRequested.add(id); imageQueue.push(id); }
-          }
+          for (const id of visibleImageIds) queueImage(id);
           pumpImageQueue();
           window.__MINE__ = f[2] || '';   // 记下自己的昵称，在线名单里要标「这是我」
           document.getElementById('profileName').textContent = window.__MINE__;
@@ -1063,6 +1101,10 @@ function connect(host, user, pass, reg) {
     setState('已断开', false);
     fileTickets.clear();
     imageBusy = false; imageQueue.length = 0; imageRequested.clear();
+    imageFailed.clear();
+    clearTimeout(imageQueueTimer); imageQueueTimer = null;
+    for (const timer of imageLoadTimers.values()) clearTimeout(timer);
+    imageLoadTimers.clear();
     pendingFileLinks.clear();
     for (const url of fileObjectUrls.values()) URL.revokeObjectURL(url);
     fileObjectUrls.clear();
