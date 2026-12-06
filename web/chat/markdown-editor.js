@@ -4,6 +4,7 @@
   const source = document.getElementById('markdownSource');
   const preview = document.getElementById('markdownPreview');
   const trigger = document.getElementById('mdPick');
+  const exit = document.getElementById('mdExit');
   let active = false;
   let previewFrame = 0;
   editor.dataset.view = 'split';
@@ -34,10 +35,13 @@
     inputEl.hidden = active;
     trigger.classList.toggle('active', active);
     trigger.setAttribute('aria-pressed', String(active));
+    trigger.textContent = active ? '普通输入' : 'MD';
+    trigger.setAttribute('aria-label', active ? '返回普通输入框' : '切换 Markdown 编辑模式');
     if (active) { refresh(); source.focus(); }
     else inputEl.focus();
   }
   trigger.addEventListener('click', toggle);
+  exit.addEventListener('click', () => { if (active) toggle(); });
   source.addEventListener('input', refresh);
   source.addEventListener('compositionend', refresh);
   source.addEventListener('keydown', (event) => {

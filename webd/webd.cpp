@@ -1062,10 +1062,11 @@ const char* kIndexHtml = R"HTML(<!doctype html>
       <button type="button" class="ghost" data-md-code title="代码块">&lt;/&gt;</button>
       <span class="toolbar-spacer"></span>
       <div class="markdown-views" role="group" aria-label="编辑器视图">
-        <button type="button" class="ghost active" data-md-view="edit">编辑</button>
+        <button type="button" class="ghost" data-md-view="edit">编辑</button>
         <button type="button" class="ghost" data-md-view="preview">预览</button>
         <button type="button" class="ghost active" data-md-view="split">原文 + 预览</button>
       </div>
+      <button type="button" class="ghost" id="mdExit" aria-label="返回普通输入框">返回普通输入</button>
     </div>
     <div class="markdown-workspace">
       <textarea id="markdownSource" aria-label="Markdown 原文" spellcheck="false" placeholder="在这里编写 Markdown…"></textarea>
