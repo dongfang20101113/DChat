@@ -1049,6 +1049,7 @@ const char* kIndexHtml = R"HTML(<!doctype html>
   <section class="conversation" aria-label="聊天">
     <div class="chat-head"><div><span class="eyebrow">当前会话</span><h1 id="where">选择会话</h1></div><button id="contextToggle" class="ghost" aria-label="查看成员" aria-expanded="false" aria-controls="contextPanel" title="查看成员"><svg class="icon"><use href="/assets/icons.svg#i-users"/></svg><span>成员</span></button></div>
     <div id="log" role="region" aria-label="聊天记录" tabindex="0"></div>
+    <button id="newMessages" type="button" hidden aria-live="polite"></button>
 <footer id="chatFooter">
   <div id="markdownEditor" class="markdown-editor" data-view="split" hidden>
     <div class="markdown-toolbar" role="toolbar" aria-label="Markdown 编辑工具">

@@ -192,6 +192,74 @@ let wantRoom = pageRoom;
 // rooms_ 是空的。紧接着 ROOMLIST_END 又会把用户落到大厅 ——
 // 结果就是「网址写着 /room/test，页面却停在大厅」。
 let pendingOpenRoom = '';
+const roomScroll = new Map();
+const roomUnread = new Map();
+const newMessagesEl = document.getElementById('newMessages');
+const unreadDividerEl = document.createElement('div');
+unreadDividerEl.className = 'unread-divider';
+unreadDividerEl.textContent = '以下是未读消息';
+let replayPending = false;
+let replayTimer = null;
+const viewRoom = () => wantRoom || currentRoom;
+function nearBottom() {
+  return logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 72;
+}
+function scrollToLatest() {
+  logEl.scrollTo({top:logEl.scrollHeight,
+    behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
+  if (viewRoom()) roomUnread.set(viewRoom(), 0);
+  unreadDividerEl.remove();
+  updateUnreadIndicator();
+}
+function updateUnreadIndicator() {
+  const count = roomUnread.get(viewRoom()) || 0;
+  newMessagesEl.hidden = replayPending || !count || nearBottom();
+  if (!newMessagesEl.hidden) {
+    newMessagesEl.textContent = count + ' 条新消息 · 返回最新';
+    newMessagesEl.style.bottom = (document.getElementById('chatFooter').offsetHeight + 12) + 'px';
+  }
+}
+newMessagesEl.addEventListener('click', scrollToLatest);
+logEl.addEventListener('scroll', () => {
+  if (!replayPending && nearBottom()) {
+    roomUnread.set(viewRoom(), 0);
+    unreadDividerEl.remove();
+  }
+  updateUnreadIndicator();
+}, {passive:true});
+if (typeof ResizeObserver === 'function') {
+  new ResizeObserver(updateUnreadIndicator).observe(document.getElementById('chatFooter'));
+}
+function rememberScroll() {
+  if (viewRoom()) roomScroll.set(viewRoom(), {top:logEl.scrollTop, bottom:nearBottom()});
+}
+function finishReplay() {
+  if (!replayPending) return;
+  replayPending = false;
+  clearTimeout(replayTimer);
+  const saved = roomScroll.get(viewRoom());
+  requestAnimationFrame(() => {
+    const unread = roomUnread.get(viewRoom()) || 0;
+    if (unread) {
+      const messages = logEl.querySelectorAll(':scope > .msg');
+      if (messages.length) logEl.insertBefore(unreadDividerEl,
+        messages[Math.max(0, messages.length - unread)]);
+    }
+    logEl.scrollTop = saved && !saved.bottom ? saved.top : logEl.scrollHeight;
+    if (nearBottom()) roomUnread.set(viewRoom(), 0);
+    updateUnreadIndicator();
+  });
+}
+function appendRow(row, unread = false, own = false) {
+  const follow = !replayPending && (nearBottom() || own);
+  if (!follow && unread && !own && !replayPending && viewRoom() &&
+      !(roomUnread.get(viewRoom()) || 0)) logEl.appendChild(unreadDividerEl);
+  logEl.appendChild(row);
+  if (follow) logEl.scrollTop = logEl.scrollHeight;
+  else if (unread && !own && !replayPending && viewRoom())
+    roomUnread.set(viewRoom(), (roomUnread.get(viewRoom()) || 0) + 1);
+  updateUnreadIndicator();
+}
 
 /** 同步「房间设置」和「机器人」入口：没房间就藏起来。 */
 function syncRoomLink() {
@@ -214,7 +282,9 @@ syncRoomLink();
 function goRoom(id, push) {
   if (!id) return;
   if (id === currentRoom) return;
+  rememberScroll();
   wantRoom = id;
+  updateUnreadIndicator();
   if (push) history.pushState({room: id}, '', '/room/' + encodeURIComponent(id));
   syncRoomLink();
   const wanted = roomBuf.find((room) => room[1] === id);
@@ -331,8 +401,7 @@ function add(kind, text) {
   const d = document.createElement('div');
   d.className = 'row ' + kind;
   d.textContent = text;
-  logEl.appendChild(d);
-  logEl.scrollTop = logEl.scrollHeight;
+  appendRow(d);
 }
 
 /**
@@ -704,8 +773,7 @@ function appendMessage(msg) {
   renderRichBody(body, msg.text);
   d.appendChild(meta);
   d.appendChild(body);
-  logEl.appendChild(d);
-  logEl.scrollTop = logEl.scrollHeight;
+  appendRow(d, true, !!msg.own);
   return d;
 }
 
@@ -781,9 +849,8 @@ function appendFileOffer(id, isVoice, text, nick) {
   }
   d.appendChild(meta);
   d.appendChild(body);
-  logEl.appendChild(d);
+  appendRow(d, true, !!mine);
   attachmentOfferRows.set(id, d);
-  logEl.scrollTop = logEl.scrollHeight;
   return d;
 }
 function setState(text, on) {
@@ -883,10 +950,11 @@ function showFileProgress(text) {
   if (!fileProgressRow) {
     fileProgressRow = document.createElement('div');
     fileProgressRow.className = 'row sys';
-    logEl.appendChild(fileProgressRow);
+    appendRow(fileProgressRow);
   }
+  const follow = nearBottom();
   fileProgressRow.textContent = '⬇ 正在接收附件… ' + m[2] + '%';
-  logEl.scrollTop = logEl.scrollHeight;
+  if (follow && !replayPending) logEl.scrollTop = logEl.scrollHeight;
   return true;
 }
 
@@ -952,11 +1020,14 @@ function connect(host, user, pass, reg) {
         break;
       }
       // ---- 左侧会话选择器：网关每秒比对一次，变了才推 ----
-      case 'ROOMS':   roomBuf = []; currentRoom = f[2] || ''; break;
+      case 'ROOMS':   roomBuf = []; currentRoom = f[2] || ''; updateUnreadIndicator(); break;
       case 'ROOM':    roomBuf.push(f); break;
       case 'ROOMS_END': renderRooms(); break;
       // 切房清屏：网关在 /open 时发这个，避免上一个房间的消息留在屏幕上
       case 'CLEAR':
+        replayPending = true;
+        clearTimeout(replayTimer);
+        replayTimer = setTimeout(finishReplay, 10000);
         logEl.innerHTML = '';
         inlineAttachmentIds.clear(); attachmentOfferRows.clear();
         if (imageObserver) for (const list of imageWaiters.values()) for (const img of list) imageObserver.unobserve(img);
@@ -1016,6 +1087,7 @@ function connect(host, user, pass, reg) {
           } catch (e) { /* 隐私模式忽略 */ }
         }
         add('sys', cleanServerText(f[1]));
+        if ((f[1] || '').includes('以上是历史消息')) finishReplay();
         break;
       }
       case 'ERROR':
@@ -1066,7 +1138,7 @@ function connect(host, user, pass, reg) {
         // 不再显示附件 id —— 用户要看的是"这是什么文件"。
         a.textContent = '⬇ 下载文件';
         d.appendChild(a);
-        logEl.appendChild(d); logEl.scrollTop = logEl.scrollHeight;
+        appendRow(d);
         break;
       }
       case 'STATE':
