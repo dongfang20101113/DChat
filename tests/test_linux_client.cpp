@@ -162,12 +162,20 @@ void TestRooms() {
     }
 
     // GDMLINK
+    const std::string roomBeforeDm = core.CurrentRoom();
     core.FeedLine("GDMLINK dm-000001 alice");
+    check(core.CurrentRoom() == roomBeforeDm, "收到别人建立的私聊时不擅自切房");
     bool foundDm = false;
     for (const RoomInfo& room : core.Rooms()) {
         if (room.id == "dm-000001" && room.kind == "dm") foundDm = true;
     }
     check(foundDm, "GDMLINK 建出一条私聊会话");
+    core.FeedLine("GDMLINK dm-000002 bob 1");
+    check(core.CurrentRoom() == "dm-000002", "自己发起私聊后同步当前房间");
+    delegate.messages.clear();
+    core.FeedLine("RMSG 10:04 dm-000002 bob 第一行\\n第二行");
+    check(!delegate.messages.empty() && delegate.messages.back().text == "第一行\n第二行",
+          "私聊和群聊的多行正文正确还原");
 
     // 入群申请：GREQ 有两个来源（GREQS 的逐行回应 + 有人申请时的主动通知），
     // 走的是同一种行，所以必须去重 —— 否则先后到达会让同一个人出现两次

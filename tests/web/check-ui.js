@@ -60,6 +60,8 @@ assert(!botImpl.includes('"：" + match.text'), 'Bot must not log private messag
 assert(!botApi.includes('TrimText(outcome.text).substr'), 'Bot must not log tool output');
 assert(!read('web/download/page.js').includes('innerHTML'));
 const chat = read('web/chat/app.js');
+const embedded = read('cmake/EmbedWebAssets.cmake');
+assert(embedded.includes('chat/message-search.js'), 'message search script must be embedded in webd');
 assert(chat.includes("'X-Dchat-Ticket'"), 'attachments must send tickets in a request header');
 assert(!chat.includes("'?ticket='"), 'attachment tickets must not be placed in URLs');
 

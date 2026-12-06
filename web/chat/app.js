@@ -274,7 +274,9 @@ function finishReplay() {
       if (messages.length) logEl.insertBefore(unreadDividerEl,
         messages[Math.max(0, messages.length - unread)]);
     }
-    logEl.scrollTop = saved && !saved.bottom ? saved.top : logEl.scrollHeight;
+    const searchPositioned = window.DChatMessageSearch &&
+      window.DChatMessageSearch.onReplayFinished();
+    if (!searchPositioned) logEl.scrollTop = saved && !saved.bottom ? saved.top : logEl.scrollHeight;
     if (nearBottom()) roomUnread.set(viewRoom(), 0);
     updateUnreadIndicator();
   });
@@ -310,10 +312,15 @@ syncRoomLink();
 /** 切到一个房间：改 URL + 更新设置入口 + 真的发 /open。 */
 function goRoom(id, push) {
   if (!id) return;
-  if (id === currentRoom) return;
+  if (id === currentRoom) {
+    if (window.DChatMessageSearch) window.DChatMessageSearch.returnLatest();
+    return;
+  }
+  if (window.DChatMessageSearch) window.DChatMessageSearch.leaveHistory();
   rememberScroll();
   saveDraft();
   wantRoom = id;
+  if (window.DChatMessageSearch) window.DChatMessageSearch.onRoomChanged();
   updateUnreadIndicator();
   if (push) history.pushState({room: id}, '', '/room/' + encodeURIComponent(id));
   syncRoomLink();
@@ -776,6 +783,7 @@ function renderRichBody(host, text) {
 function appendMessage(msg) {
   const d = document.createElement('div');
   d.className = 'row msg' + (msg.own ? ' own' : '') + (msg.atMe ? ' mention' : '');
+  if (msg.seq && /^\d+$/.test(String(msg.seq))) d.dataset.historySeq = String(msg.seq);
   const meta = document.createElement('div');
   meta.className = 'meta';
   const avatar = document.createElement('span');
@@ -1058,7 +1066,8 @@ function connect(host, user, pass, reg) {
         window.DChatAvatar.refresh(f[1] || '');
         break;
       case 'SAY': {
-        appendMessage({nick: f[1], time: f[2], text: f.slice(3, -2).join('\t'),
+        appendMessage({nick: f[1], time: f[2], text: f.slice(3, -3).join('\t'),
+                       seq: f[f.length - 3],
                        own: f[f.length - 2] === '1', atMe: f[f.length - 1] === '1'});
         break;
       }
@@ -1212,7 +1221,10 @@ function connect(host, user, pass, reg) {
         }
         break;
       // 房间面板 / 语音 / 指令面板的帧交给第二个 script（它挂在这个钩子上）
-      default: if (window.__EXTRA_FRAME__) window.__EXTRA_FRAME__(f); break;
+      default:
+        if (window.__MESSAGE_SEARCH_FRAME__ && window.__MESSAGE_SEARCH_FRAME__(f)) break;
+        if (window.__EXTRA_FRAME__) window.__EXTRA_FRAME__(f);
+        break;
     }
   };
   ws.onclose = () => {

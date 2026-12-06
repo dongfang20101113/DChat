@@ -23,7 +23,7 @@
 //
 // 网关 → 浏览器
 //   STATE \t <未连接|连接中|已连接|已登录> \t <说明>
-//   SAY   \t <昵称> \t <时间> \t <正文> \t <0|1 是不是自己> \t <0|1 有没有 @我>
+//   SAY   \t <昵称> \t <时间> \t <正文> \t <历史序号或 0> \t <0|1 是不是自己> \t <0|1 有没有 @我>
 //   SYS   \t <正文>          （服务器通知：进出、设置变更、公告……）
 //   ERROR \t <正文>
 //   INFO  \t <正文>          （网关自己的提示）
@@ -58,6 +58,7 @@ using dchat::web::EscapeHtml;
 using dchat::web::Rfc5987Encode;
 using dchat::web::SafeReleaseName;
 #include "file_transfer.h"
+#include "protocol.h"
 #include "crypto.h"
 #include "socket_util.h"
 #include "web_assets.h"
@@ -578,6 +579,35 @@ public:
             DumpWhenReady(0, core_->GroupHitsVersion());
             return;
         }
+        if (command == "search") {
+            std::vector<std::string> parts;
+            std::size_t from = 0;
+            while (true) {
+                const std::size_t at = rest.find('\t', from);
+                parts.push_back(rest.substr(from, at == std::string::npos ? at : at - from));
+                if (at == std::string::npos) break;
+                from = at + 1;
+            }
+            unsigned long long before = 0;
+            if (parts.size() != 5 || parts[0].empty() || parts[0].size() > 32 ||
+                parts[1].empty() || parts[1].size() > 64 || parts[2].empty() ||
+                parts[2].size() > 200 || parts[3].size() > 64 ||
+                !dchat::ParseUint64(parts[4], &before) ||
+                !core_ || !core_->SearchMessages(parts[0], parts[1], parts[2], parts[3], before)) {
+                SendLine("SEARCH_ERROR\t" + (parts.empty() ? std::string() : parts[0]) +
+                         "\t" + dchat::Base64Encode("无法开始搜索，请检查连接和搜索词"));
+            }
+            return;
+        }
+        if (command == "search_open") {
+            const std::size_t split = rest.find('\t');
+            unsigned long long seq = 0;
+            if (split == std::string::npos ||
+                !dchat::ParseUint64(rest.substr(split + 1), &seq) || seq == 0 ||
+                !core_ || !core_->OpenHistoryAt(rest.substr(0, split), seq))
+                SendLine("ERROR\t无法定位消息，请检查连接");
+            return;
+        }
         if (command == "audit") {
             if (!core_ || !core_->LoggedIn()) {
                 SendLine(std::string("ERROR\t还没登录"));
@@ -660,7 +690,7 @@ public:
             case dchat::ChatMessage::Kind::Say:
             case dchat::ChatMessage::Kind::Own: {
                 std::string line = "SAY\t" + message.nick + "\t" + message.time + "\t" +
-                                   message.text + "\t" +
+                                   message.text + "\t" + std::to_string(message.historySeq) + "\t" +
                                    (message.kind == dchat::ChatMessage::Kind::Own ? "1" : "0") + "\t" +
                                    (message.mentionMe ? "1" : "0");
                 SendLine(line);
@@ -757,6 +787,23 @@ public:
         if (!secureOrigin_) return;
         const std::string ticket = MintWebTicket(token);
         if (!ticket.empty()) SendLine("AUTH_TICKET\t" + ticket);
+    }
+    void OnMessageSearchHit(const dchat::ChatSearchHit& hit) override {
+        SendLine("SEARCH_HIT\t" + hit.requestId + "\t" + hit.roomId + "\t" +
+                 std::to_string(hit.seq) + "\t" + hit.time + "\t" +
+                 dchat::Base64Encode(hit.sender) + "\t" + dchat::Base64Encode(hit.text));
+    }
+    void OnMessageSearchEnd(const std::string& requestId,
+                            unsigned long long nextBefore) override {
+        SendLine("SEARCH_END\t" + requestId + "\t" + std::to_string(nextBefore));
+    }
+    void OnMessageSearchError(const std::string& requestId,
+                              const std::string& reason) override {
+        SendLine("SEARCH_ERROR\t" + requestId + "\t" + dchat::Base64Encode(reason));
+    }
+    void OnHistoryOpened(const std::string& roomId, unsigned long long seq) override {
+        SendLine("SEARCH_OPENED\t" + roomId + "\t" + std::to_string(seq));
+        SendLine("CLEAR");
     }
     void OnDisconnected(const std::string& reason) override {
         { std::lock_guard<std::mutex> lock(authMutex_); pendingPassword_.clear(); }
@@ -1144,7 +1191,8 @@ const char* kIndexHtml = R"HTML(<!doctype html>
   </nav>
   <aside id="rooms" aria-label="会话列表"><div class="sidebar-heading">会话</div><div id="roomItems"></div></aside>
   <section class="conversation" aria-label="聊天">
-    <div class="chat-head"><div><span class="eyebrow">当前会话</span><h1 id="where">选择会话</h1></div><button id="contextToggle" class="ghost" aria-label="查看成员" aria-expanded="false" aria-controls="contextPanel" title="查看成员"><svg class="icon"><use href="/assets/icons.svg#i-users"/></svg><span>成员</span></button></div>
+    <div class="chat-head"><div><span class="eyebrow">当前会话</span><h1 id="where">选择会话</h1></div><div class="chat-head-actions"><button id="searchToggle" class="ghost" type="button" aria-label="搜索当前会话消息" aria-expanded="false" aria-controls="messageSearch" title="搜索消息">搜索消息</button><button id="contextToggle" class="ghost" aria-label="查看成员" aria-expanded="false" aria-controls="contextPanel" title="查看成员"><svg class="icon"><use href="/assets/icons.svg#i-users"/></svg><span>成员</span></button></div></div>
+    <div id="historyViewBanner" hidden>正在查看历史消息附近的内容。<button id="returnLatest" type="button" class="ghost">返回最新消息</button></div>
     <div id="log" role="region" aria-label="聊天记录" tabindex="0"></div>
     <button id="newMessages" type="button" hidden aria-live="polite"></button>
 <footer id="chatFooter">
@@ -1184,6 +1232,19 @@ const char* kIndexHtml = R"HTML(<!doctype html>
   <div id="sendStatus" role="status" aria-live="polite"></div>
 </footer>
   </section>
+  <aside id="messageSearch" aria-label="消息搜索" hidden>
+    <div class="context-head"><strong>搜索消息</strong><button id="searchClose" class="ghost" type="button" aria-label="关闭消息搜索">关闭</button></div>
+    <form id="messageSearchForm" autocomplete="off">
+      <label for="messageSearchQuery">当前会话的消息内容</label>
+      <input id="messageSearchQuery" type="search" maxlength="200" placeholder="输入关键词…">
+      <label for="messageSearchSender">发送者（可选）</label>
+      <input id="messageSearchSender" type="text" maxlength="64" placeholder="昵称">
+      <button id="messageSearchSubmit" type="submit">搜索</button>
+    </form>
+    <div id="messageSearchStatus" role="status" aria-live="polite">搜索当前会话中仍保留的消息。</div>
+    <div id="messageSearchResults" role="list"></div>
+    <button id="messageSearchMore" type="button" class="ghost" hidden>加载更早结果</button>
+  </aside>
   <aside id="contextPanel" aria-label="当前会话成员" hidden><div class="context-head"><strong>成员</strong><button id="refreshMembers" class="ghost" title="刷新成员">刷新</button></div><div id="memberItems" class="member-items">登录后可查看当前会话成员。</div></aside>
 </main>
 <input class="u-inline-6" type="file" id="file">
@@ -1221,6 +1282,7 @@ const char* kIndexHtml = R"HTML(<!doctype html>
 <script src="/assets/chat/send-state.js"></script>
 <script src="/assets/chat/reconnect.js"></script>
 <script src="/assets/chat/app.js"></script>
+<script src="/assets/chat/message-search.js"></script>
 <script src="/assets/chat/markdown-editor.js"></script>
 <!-- ==================== 房间面板 / 语音 / 指令面板 ==================== -->
 <link rel="stylesheet" href="/assets/chat/panel.css">

@@ -369,3 +369,39 @@
 .u-inline-45{flex:1;padding:9px;border:0;border-radius:8px;background:var(--surface-secondary);color:var(--text);font:inherit;cursor:pointer}
 .u-inline-46{flex:1;padding:9px;border:0;border-radius:8px;background:var(--surface-secondary);color:var(--text);font:inherit;cursor:pointer}
 .u-inline-47{flex:1;padding:9px;border:0;border-radius:8px;background:var(--surface-secondary);color:var(--text);font:inherit;cursor:pointer}
+
+/* Current-room history search. */
+.chat-head-actions{display:flex;align-items:center;gap:var(--space-2)}
+#searchToggle{white-space:nowrap}
+#historyViewBanner{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:8px var(--space-6);border-bottom:1px solid var(--border);color:var(--text-secondary);
+  background:var(--surface-secondary);font-size:12px}
+#historyViewBanner[hidden],#messageSearch[hidden]{display:none!important}
+#historyViewBanner button{font-size:12px;white-space:nowrap}
+#messageSearch{width:340px;flex:0 0 340px;min-width:0;display:flex;flex-direction:column;
+  background:var(--surface);border-left:1px solid var(--border);animation:page-in var(--motion-panel) var(--ease) both}
+#messageSearch .context-head{display:flex;justify-content:space-between;align-items:center}
+#messageSearchForm{display:grid;gap:8px;padding:var(--space-4);border-bottom:1px solid var(--border)}
+#messageSearchForm label{color:var(--text-secondary);font-size:12px;font-weight:600}
+#messageSearchForm input{width:100%;min-width:0;padding:9px 11px;border:1px solid var(--border);
+  border-radius:var(--radius-control);background:var(--surface-secondary);color:var(--text);font:inherit}
+#messageSearchForm input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#messageSearchSubmit{justify-self:end;padding:8px 16px;background:var(--accent);color:var(--accent-text);
+  border:0;border-radius:var(--radius-control);font:inherit;cursor:pointer}
+#messageSearchStatus{padding:10px var(--space-4);color:var(--text-secondary);font-size:12px}
+#messageSearchResults{flex:1;min-height:0;overflow:auto;padding:0 var(--space-2)}
+.message-search-hit{display:block;width:100%;padding:11px;text-align:left;border:1px solid transparent;
+  border-bottom-color:var(--border);border-radius:var(--radius-control);background:transparent;
+  color:var(--text);font:inherit;cursor:pointer}
+.message-search-hit:hover,.message-search-hit:focus-visible{background:var(--surface-secondary);border-color:var(--accent)}
+.message-search-meta{display:block;color:var(--text-secondary);font-size:12px;margin-bottom:4px}
+.message-search-excerpt{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;
+  overflow:hidden;overflow-wrap:anywhere;line-height:1.5;font-size:13px}
+.message-search-excerpt mark{background:var(--accent);color:var(--accent-text);border-radius:2px}
+#messageSearchMore{margin:8px var(--space-4) var(--space-4)}
+.msg.search-target{outline:2px solid var(--accent);outline-offset:3px}
+@media(max-width:1100px){#messageSearch{width:300px;flex-basis:300px}}
+@media(max-width:800px){#messageSearch{position:absolute;top:0;bottom:0;right:0;z-index:8;
+  width:min(360px,90vw);box-shadow:-12px 0 32px #0004}}
+@media(max-width:640px){#messageSearch{width:100%;bottom:56px}#historyViewBanner{padding:8px 12px}
+  #searchToggle{font-size:12px;padding:6px 8px}}
