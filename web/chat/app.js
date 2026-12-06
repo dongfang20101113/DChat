@@ -116,7 +116,7 @@ avatarFileEl.addEventListener('change', async () => {
 async function signOut(broadcast = true) {
   sendState.disconnect();
   credentials = null;
-  clearTimeout(reconnectTimer);
+  reconnect.stop();
   try {
     localStorage.removeItem('dchat_last');
     localStorage.removeItem('dchat_login');
@@ -889,9 +889,17 @@ function send(line) {
 
 // ---- 连接：手动登录和自动登录共用这一个函数 ----
 let credentials = null;      // 有值 = 断开后要自动重连
-let reconnectTimer = null;
-let reconnectDelay = 2000;
 let loggedIn = false;        // 服务端确认过「已登录」
+const retryConnectionEl = document.getElementById('retryConnection');
+const reconnect = window.DChatReconnect.create(() => {
+  if (credentials) connect(credentials.host, credentials.user, credentials.pass, false);
+}, (kind, delay) => {
+  retryConnectionEl.hidden = !credentials || !reconnect.active() ||
+    kind === 'connected' || kind === 'stopped';
+  if (kind === 'waiting') setState('连接断开，' + Math.ceil(delay / 1000) + ' 秒后重试', false);
+  if (kind === 'offline') setState('网络离线，等待恢复', false);
+});
+retryConnectionEl.addEventListener('click', () => reconnect.retryNow());
 
 // 改密码时记下的新密码：等服务端回「密码已修改」再写进 localStorage。
 // 提前写不行 —— 服务器可能因为密码太短/参数不对而拒绝，那样记住的密码就和
@@ -918,7 +926,7 @@ function onLoginRejected(text) {
     // The upstream permits one live socket per account. Keep the secure cookie
     // so this tab can resume after the other tab closes.
     credentials = null;
-    clearTimeout(reconnectTimer);
+    reconnect.stop();
     if (ws) { ws.onclose = null; ws.close(); ws = null; }
     document.getElementById('login').style.display = '';
     document.body.classList.remove('auth-checking');
@@ -936,7 +944,7 @@ function onLoginRejected(text) {
     return false;
   }
   credentials = null;
-  clearTimeout(reconnectTimer);
+  reconnect.stop();
   try {
     localStorage.removeItem('dchat_login');
     localStorage.setItem('dchat_skip_resume', '1');
@@ -1003,7 +1011,7 @@ function finishFileProgress(text) {
 }
 
 function connect(host, user, pass, reg) {
-  clearTimeout(reconnectTimer);
+  reconnect.connecting();
   sendState.disconnect();
   if (ws) {
     ws.onopen = null; ws.onmessage = null; ws.onclose = null; ws.onerror = null;
@@ -1025,6 +1033,7 @@ function connect(host, user, pass, reg) {
     switch (f[0]) {
       case 'AUTH_REQUIRED':
         credentials = null;
+        reconnect.stop();
         if (ws) { ws.onclose = null; ws.close(); ws = null; }
         document.body.classList.remove('auth-checking');
         document.getElementById('login').style.display = '';
@@ -1179,7 +1188,7 @@ function connect(host, user, pass, reg) {
         setState(f[1] + (f[2] ? '　' + f[2] : ''), f[1] === '已登录');
         loggedIn = (f[1] === '已登录');
         if (loggedIn) {
-          reconnectDelay = 2000;
+          reconnect.success();
           for (const id of visibleImageIds) queueImage(id);
           pumpImageQueue();
           window.__MINE__ = f[2] || '';   // 记下自己的昵称，在线名单里要标「这是我」
@@ -1225,19 +1234,9 @@ function connect(host, user, pass, reg) {
     }
     imageBusy = false;
     imageQueue.length = 0;
-    // **自动重连**：只要还留着账号就退避重试（2s→4s→8s…最多 30s）。
-    // 以前没有这一步，网络一抖就得手动刷新页面。
-    // 注意 credentials 在登录被拒时已经被清成 null —— 那种情况不该重连。
-    if (credentials) {
-      const seconds = Math.round(reconnectDelay / 1000);
-      add('sys', '连接断开，' + seconds + ' 秒后自动重连…');
-      reconnectTimer = setTimeout(() => {
-        if (credentials) connect(credentials.host, credentials.user, credentials.pass, false);
-      }, reconnectDelay);
-      reconnectDelay = Math.min(reconnectDelay * 2, 30000);
-    }
+    if (credentials) reconnect.start();
   };
-  ws.onerror = () => add('err', '连接出错');
+  ws.onerror = () => setState('连接异常，等待恢复', false);
 }
 
 /** 上游地址由网关配置；此值仅用于页面提示。 */
@@ -1297,7 +1296,12 @@ function restoreSession() {
   if (userInput.value) document.getElementById('pass').focus();
   restoreSession();
 })();
-window.addEventListener('online', () => { if (!credentials) restoreSession(); });
+window.addEventListener('online', () => {
+  if (credentials) {
+    if (!ws || ws.readyState === WebSocket.CLOSED) reconnect.online();
+  } else restoreSession();
+});
+window.addEventListener('offline', () => reconnect.offline());
 
 /**
  * 把输入框里的内容读成一条消息文本。
