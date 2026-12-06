@@ -1,6 +1,7 @@
 """Exercise the real gateway and upstream login, resume, and logout flow."""
 
 import http.client
+import base64
 import os
 import socket
 import subprocess
@@ -120,9 +121,20 @@ def main(server_binary, gateway_binary):
             assert b'false' in request_http(gateway_port, "/auth/state")[2]
             user = "test" + uuid.uuid4().hex[:8]
             ws = WebSocket(gateway_port)
+            avatar_path = "/avatar/" + user.encode("utf-8").hex()
+            avatar = b"RIFF" + (22).to_bytes(4, "little") + b"WEBPVP8X" + \
+                     (10).to_bytes(4, "little") + b"\0" * 10
+            ws.send("AVATAR\t" + base64.b64encode(avatar).decode("ascii"))
+            assert request_http(gateway_port, avatar_path)[0] == 404
             ws.send(f"LOGIN\t{user}\tTest-password-483!\t1")
             ws.until("STATE\t已登录")
             ticket = ws.until("AUTH_TICKET\t").split("\t", 1)[1]
+            ws.send("AVATAR\t" + base64.b64encode(b"<script>bad</script>").decode("ascii"))
+            ws.until("ERROR\t头像")
+            assert request_http(gateway_port, avatar_path)[0] == 404
+            ws.send("AVATAR\t" + base64.b64encode(avatar).decode("ascii"))
+            ws.until("AVATAR_UPDATED\t" + user)
+            assert request_http(gateway_port, avatar_path)[2] == avatar
             origin = {"Origin": f"https://127.0.0.1:{gateway_port}"}
             status, headers, _ = request_http(gateway_port, "/auth/session", "POST", origin,
                                        "ticket=" + ticket)

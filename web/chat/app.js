@@ -82,6 +82,37 @@ document.getElementById('profileAccount').addEventListener('click', () => {
 document.getElementById('profileAppearance').addEventListener('click', () => {
   closeProfile(); document.getElementById('themeMode').focus();
 });
+const avatarFileEl = document.getElementById('avatarFile');
+document.getElementById('profileAvatar').addEventListener('click', () => {
+  closeProfile();
+  if (!loggedIn) { add('err', '请先登录再更换头像'); return; }
+  avatarFileEl.click();
+});
+avatarFileEl.addEventListener('change', async () => {
+  const file = avatarFileEl.files[0];
+  avatarFileEl.value = '';
+  if (!file) return;
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024) {
+    add('err', '请选择不超过 5 MB 的 PNG、JPEG 或 WebP 图片'); return;
+  }
+  const temporary = URL.createObjectURL(file);
+  try {
+    const picture = new Image();
+    picture.src = temporary;
+    await picture.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 256;
+    const context = canvas.getContext('2d');
+    const scale = Math.max(256 / picture.naturalWidth, 256 / picture.naturalHeight);
+    context.drawImage(picture, (256 - picture.naturalWidth * scale) / 2,
+      (256 - picture.naturalHeight * scale) / 2,
+      picture.naturalWidth * scale, picture.naturalHeight * scale);
+    const encoded = canvas.toDataURL('image/webp', .8);
+    if (!encoded.startsWith('data:image/webp;base64,') || encoded.length > 350000) throw new Error();
+    send('AVATAR\t' + encoded.split(',')[1]);
+  } catch (_) { add('err', '头像处理失败，请换一张图片重试'); }
+  finally { URL.revokeObjectURL(temporary); }
+});
 async function signOut(broadcast = true) {
   credentials = null;
   clearTimeout(reconnectTimer);
@@ -142,7 +173,7 @@ function prepareFileLink(a, id, name) {
     e.preventDefault();
     if (fileTickets.has(id)) { downloadFile(id, name); return; }
     pendingFileLinks.set(id, name || id);
-    add('sys', '正在准备附件 ' + id + ' …');
+    add('sys', '正在准备附件…');
     send('INPUT\t/get ' + id);
   });
 }
@@ -313,6 +344,8 @@ function add(kind, text) {
  */
 const FILE_MARK_RE = /\[\[file:([A-Za-z0-9_-]+)(?:\|([^\]]*))?\]\]/g;
 const IMG_NAME_RE = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
+const inlineAttachmentIds = new Set();
+const attachmentOfferRows = new Map();
 
 /**
  * 彩色文字：和桌面端/安卓端**同一套规则**（client_core/chat_color.cpp）：
@@ -391,13 +424,18 @@ let imageBusy = false;
 function wireImage(img, id) {
   img.alt = '';
   img.classList.add('loading');
+  if (fileObjectUrls.has(id)) {
+    img.src = fileObjectUrls.get(id);
+    img.classList.remove('loading');
+    return;
+  }
   const list = imageWaiters.get(id) || [];
   list.push(img);
   imageWaiters.set(id, list);
   // ⚠️ 串行取图，一次只放一条 /get 出去。
   // 以前是每条消息一渲染就立刻发：历史里有十几张图 = 十几条 /get 同时打过去，
   // 会话被打到断线重连，用户看到的就是"消息发不出去"。
-  if (imageFailed.has(id)) return;
+  if (imageFailed.has(id)) { failImages(id, '图片已过期'); return; }
   if (!imageRequested.has(id)) {
     imageRequested.add(id);
     imageQueue.push(id);
@@ -577,6 +615,9 @@ function renderRichBody(host, text) {
   while ((m = FILE_MARK_RE.exec(text))) {
     if (m.index > last) appendMarkdownText(host, text.slice(last, m.index));
     const id = m[1];
+    inlineAttachmentIds.add(id);
+    const offer = attachmentOfferRows.get(id);
+    if (offer) { offer.remove(); attachmentOfferRows.delete(id); }
     let name = id;
     try { if (m[2]) name = decodeURIComponent(m[2]); } catch (e) { name = m[2] || id; }
     if (IMG_NAME_RE.test(name) || IMG_NAME_RE.test(id)) {
@@ -584,14 +625,14 @@ function renderRichBody(host, text) {
       img.className = 'inline-img';
       wireImage(img, id);
       img.alt = '';
-      img.title = name + '（点开看大图）';
-      img.addEventListener('click', () => window.open(img.src, '_blank'));
+      img.title = '查看图片';
+      img.addEventListener('click', () => { if (img.src && !img.classList.contains('loading')) window.open(img.src, '_blank', 'noopener'); });
       host.appendChild(img);
     } else {
       const a = document.createElement('a');
       a.className = 'inline-file';
       prepareFileLink(a, id, name);
-      a.textContent = '📎 ' + name;
+      a.textContent = '📎 下载文件';
       host.appendChild(a);
     }
     last = m.index + m[0].length;
@@ -607,7 +648,7 @@ function appendMessage(msg) {
   meta.className = 'meta';
   const avatar = document.createElement('span');
   avatar.className = 'avatar';
-  avatar.textContent = (msg.nick || '?').trim().slice(0, 1).toUpperCase();
+  window.DChatAvatar.decorate(avatar, msg.nick || '');
   avatar.setAttribute('aria-hidden', 'true');
   const n = document.createElement('span');
   n.className = 'nick';
@@ -620,6 +661,13 @@ function appendMessage(msg) {
   meta.appendChild(t);
   const body = document.createElement('div');
   body.className = 'body';
+  FILE_MARK_RE.lastIndex = 0;
+  const onlyAttachment = FILE_MARK_RE.exec((msg.text || '').trim());
+  if (onlyAttachment && onlyAttachment[0] === (msg.text || '').trim()) {
+    let name = onlyAttachment[1];
+    try { if (onlyAttachment[2]) name = decodeURIComponent(onlyAttachment[2]); } catch (_) {}
+    if (IMG_NAME_RE.test(name)) d.classList.add('image-only');
+  }
   renderRichBody(body, msg.text);
   d.appendChild(meta);
   d.appendChild(body);
@@ -642,6 +690,7 @@ function parseOfferText(text) {
  * 整张卡片点一下就下载。
  */
 function appendFileOffer(id, isVoice, text, nick) {
+  if (inlineAttachmentIds.has(id)) return null;
   const info = parseOfferText(text);
   const mine = (window.__MINE__ && nick && nick === window.__MINE__);
   const isImage = !isVoice && /\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(info.name);
@@ -677,8 +726,9 @@ function appendFileOffer(id, isVoice, text, nick) {
     img.className = 'inline-img';
     wireImage(img, id);
     img.alt = '';
-    img.title = info.name + '（点开看大图）';
-    img.addEventListener('click', () => window.open(img.src, '_blank'));
+    img.title = '查看图片';
+    img.addEventListener('click', () => { if (img.src && !img.classList.contains('loading')) window.open(img.src, '_blank', 'noopener'); });
+    d.classList.add('image-only');
     body.appendChild(img);
     // 图片就长在气泡里，不再额外挂一行"下载"链接 —— 点图看大图、右键可另存
   } else {
@@ -689,7 +739,7 @@ function appendFileOffer(id, isVoice, text, nick) {
     a.rel = 'noopener';
     const ico = document.createElement('div'); ico.className = 'ico'; ico.textContent = '📎';
     const wrap = document.createElement('div');
-    const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = info.name;
+    const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = '文件';
     const sz = document.createElement('div'); sz.className = 'sz';
     sz.textContent = (info.size ? info.size + ' · ' : '') + '点击下载';
     wrap.appendChild(nm); wrap.appendChild(sz);
@@ -699,6 +749,7 @@ function appendFileOffer(id, isVoice, text, nick) {
   d.appendChild(meta);
   d.appendChild(body);
   logEl.appendChild(d);
+  attachmentOfferRows.set(id, d);
   logEl.scrollTop = logEl.scrollHeight;
   return d;
 }
@@ -801,7 +852,7 @@ function showFileProgress(text) {
     fileProgressRow.className = 'row sys';
     logEl.appendChild(fileProgressRow);
   }
-  fileProgressRow.textContent = '⬇ 正在接收 ' + m[1] + ' … ' + m[2] + '%';
+  fileProgressRow.textContent = '⬇ 正在接收附件… ' + m[2] + '%';
   logEl.scrollTop = logEl.scrollHeight;
   return true;
 }
@@ -859,6 +910,9 @@ function connect(host, user, pass, reg) {
         }).catch(() => add('err', '本次连接正常，但自动登录会话暂未保存'));
         break;
       }
+      case 'AVATAR_UPDATED':
+        window.DChatAvatar.refresh(f[1] || '');
+        break;
       case 'SAY': {
         appendMessage({nick: f[1], time: f[2], text: f.slice(3, -2).join('\t'),
                        own: f[f.length - 2] === '1', atMe: f[f.length - 1] === '1'});
@@ -871,6 +925,7 @@ function connect(host, user, pass, reg) {
       // 切房清屏：网关在 /open 时发这个，避免上一个房间的消息留在屏幕上
       case 'CLEAR':
         logEl.innerHTML = '';
+        inlineAttachmentIds.clear(); attachmentOfferRows.clear();
         setTimeout(() => document.querySelector('.conversation').classList.remove('switching'), 90);
         break;
       // op 登录后收到 60 秒一次性票据，交给服务端兑换 HttpOnly Cookie。
@@ -961,7 +1016,7 @@ function connect(host, user, pass, reg) {
         finishFileProgress('');
         // 这是在等预览图的附件：把图片点亮就收工，别再多插一行下载链接
         //（以前这里无条件插链接，图片那条链路其实一直没等到"文件已就绪"的信号）
-        if (imageReady || voiceReady) break;
+        if (imageReady || voiceReady || inlineAttachmentIds.has(f[1]) || attachmentOfferRows.has(f[1])) break;
         const d = document.createElement('div');
         d.className = 'row sys';
         const a = document.createElement('a');
@@ -969,7 +1024,7 @@ function connect(host, user, pass, reg) {
         prepareFileLink(a, f[1], name);
         // 链接上写**原始文件名**（f[2] 是网关本机的落盘路径，取最后一段），
         // 不再显示附件 id —— 用户要看的是"这是什么文件"。
-        a.textContent = '⬇ ' + name + '（点这里下载）';
+        a.textContent = '⬇ 下载文件';
         d.appendChild(a);
         logEl.appendChild(d); logEl.scrollTop = logEl.scrollHeight;
         break;
@@ -979,9 +1034,13 @@ function connect(host, user, pass, reg) {
         loggedIn = (f[1] === '已登录');
         if (loggedIn) {
           reconnectDelay = 2000;
+          for (const id of imageWaiters.keys()) {
+            if (!imageRequested.has(id)) { imageRequested.add(id); imageQueue.push(id); }
+          }
+          pumpImageQueue();
           window.__MINE__ = f[2] || '';   // 记下自己的昵称，在线名单里要标「这是我」
           document.getElementById('profileName').textContent = window.__MINE__;
-          profileTriggerEl.textContent = (window.__MINE__ || 'D').slice(0, 1).toUpperCase();
+          window.DChatAvatar.decorate(profileTriggerEl, window.__MINE__ || '');
           setComposerEnabled(true); sendEl.disabled = false; pickEl.disabled = false;
           const micEl = document.getElementById('mic');
           if (micEl) micEl.disabled = false;
@@ -1003,6 +1062,7 @@ function connect(host, user, pass, reg) {
     loggedIn = false;
     setState('已断开', false);
     fileTickets.clear();
+    imageBusy = false; imageQueue.length = 0; imageRequested.clear();
     pendingFileLinks.clear();
     for (const url of fileObjectUrls.values()) URL.revokeObjectURL(url);
     fileObjectUrls.clear();
