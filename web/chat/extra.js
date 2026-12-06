@@ -119,7 +119,7 @@ function renderMembers(rows) {
   for (const m of rows) {
     const sideRow = document.createElement('div'); sideRow.className = 'member-row';
     const avatar = document.createElement('span'); avatar.className = 'avatar';
-    avatar.textContent = (m.nick || '?').slice(0, 1).toUpperCase(); avatar.setAttribute('aria-hidden', 'true');
+    window.DChatAvatar.decorate(avatar, m.nick || ''); avatar.setAttribute('aria-hidden', 'true');
     const sideName = document.createElement('span'); sideName.className = 'member-name';
     sideName.textContent = m.display || m.nick;
     const sideRole = document.createElement('span'); sideRole.className = 'member-role';

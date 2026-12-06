@@ -6,6 +6,8 @@
   const trigger = document.getElementById('mdPick');
   let active = false;
   let previewFrame = 0;
+  editor.dataset.view = 'split';
+  editor.querySelector('[data-md-view="split"]').classList.add('active');
 
   function refresh() {
     cancelAnimationFrame(previewFrame);
@@ -37,6 +39,7 @@
   }
   trigger.addEventListener('click', toggle);
   source.addEventListener('input', refresh);
+  source.addEventListener('compositionend', refresh);
   source.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.isComposing) {
       event.preventDefault(); submit();

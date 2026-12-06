@@ -290,6 +290,58 @@ void RevokeWebSession(const std::string& id) {
 std::string CookieValue(const std::string& headLower, const std::string& head,
                         const std::string& name);
 void ServeWebAuth(dchat::sock::Handle handle, const std::string& rawRequest);
+void BroadcastAvatar(const std::string& user);
+std::string AvatarKey(const std::string& user) {
+    if (user.empty() || user.size() > 64) return {};
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string key;
+    for (unsigned char byte : user) { key += hex[byte >> 4]; key += hex[byte & 15]; }
+    return key;
+}
+bool SaveAvatar(const std::string& user, const std::vector<unsigned char>& bytes) {
+    if (bytes.size() < 25 || bytes.size() > 256 * 1024 ||
+        std::memcmp(bytes.data(), "RIFF", 4) != 0 ||
+        std::memcmp(bytes.data() + 8, "WEBP", 4) != 0 ||
+        (std::memcmp(bytes.data() + 12, "VP8 ", 4) != 0 &&
+         std::memcmp(bytes.data() + 12, "VP8L", 4) != 0 &&
+         std::memcmp(bytes.data() + 12, "VP8X", 4) != 0)) return false;
+    auto u24 = [&](std::size_t at) {
+        return static_cast<unsigned>(bytes[at]) | (static_cast<unsigned>(bytes[at + 1]) << 8) |
+               (static_cast<unsigned>(bytes[at + 2]) << 16);
+    };
+    const unsigned riffSize = static_cast<unsigned>(bytes[4]) |
+        (static_cast<unsigned>(bytes[5]) << 8) | (static_cast<unsigned>(bytes[6]) << 16) |
+        (static_cast<unsigned>(bytes[7]) << 24);
+    if (riffSize != bytes.size() - 8) return false;
+    unsigned width = 0, height = 0;
+    if (std::memcmp(bytes.data() + 12, "VP8X", 4) == 0 && bytes.size() >= 30) {
+        width = u24(24) + 1; height = u24(27) + 1;
+    } else if (std::memcmp(bytes.data() + 12, "VP8L", 4) == 0 && bytes[20] == 0x2f) {
+        width = 1 + (static_cast<unsigned>(bytes[21]) | ((bytes[22] & 0x3f) << 8));
+        height = 1 + ((bytes[22] >> 6) | (static_cast<unsigned>(bytes[23]) << 2) |
+                      ((bytes[24] & 0x0f) << 10));
+    } else if (std::memcmp(bytes.data() + 12, "VP8 ", 4) == 0 && bytes.size() >= 30 &&
+               bytes[23] == 0x9d && bytes[24] == 0x01 && bytes[25] == 0x2a) {
+        width = static_cast<unsigned>(bytes[26] | (bytes[27] << 8)) & 0x3fff;
+        height = static_cast<unsigned>(bytes[28] | (bytes[29] << 8)) & 0x3fff;
+    }
+    if (!width || !height || width > 1024 || height > 1024) return false;
+    const std::string key = AvatarKey(user);
+    if (key.empty()) return false;
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::create_directories("avatars", ec);
+    if (ec) return false;
+    const fs::path target = fs::path("avatars") / (key + ".webp");
+    const fs::path temp = fs::path("avatars") / (key + "." + RandomWebId() + ".tmp");
+    { std::ofstream out(temp, std::ios::binary); if (!out) return false;
+      out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+      if (!out) { fs::remove(temp, ec); return false; } }
+    fs::rename(temp, target, ec);
+    if (ec) { fs::remove(target, ec); ec.clear(); fs::rename(temp, target, ec); }
+    if (ec) { fs::remove(temp, ec); return false; }
+    return true;
+}
 
 /** 路径里的文件名部分。 */
 std::string FileNameOf(const std::string& path) {
@@ -376,6 +428,16 @@ public:
             { std::lock_guard<std::mutex> lock(authMutex_); user = pendingUser_; }
             const std::string ticket = MintWebTicket(user, rest);
             if (!ticket.empty()) SendLine("AUTH_TICKET\t" + ticket);
+            return;
+        }
+        if (command == "avatar") {
+            if (!core_ || !core_->LoggedIn() || rest.size() > 360000) return;
+            std::vector<unsigned char> bytes;
+            if (!dchat::Base64Decode(rest, &bytes)) { SendLine("ERROR\t头像格式无效"); return; }
+            std::string user;
+            { std::lock_guard<std::mutex> lock(authMutex_); user = activeUser_; }
+            if (!SaveAvatar(user, bytes)) { SendLine("ERROR\t头像保存失败，请使用较小的图片"); return; }
+            BroadcastAvatar(user);
             return;
         }
         if (command == "input") {
@@ -610,6 +672,7 @@ public:
         {
             std::lock_guard<std::mutex> lock(authMutex_);
             user = pendingUser_;
+            activeUser_ = nick;
             password.swap(pendingPassword_);
             resuming = resuming_;
         }
@@ -908,11 +971,18 @@ private:
     std::mutex authMutex_;
     std::string resumeId_;
     std::string pendingUser_;
+    std::string activeUser_;
     std::string pendingPassword_;
 };
 
 std::mutex g_sessionsMutex;
 std::vector<std::shared_ptr<Session>> g_sessions;
+void BroadcastAvatar(const std::string& user) {
+    std::vector<std::shared_ptr<Session>> sessions;
+    { std::lock_guard<std::mutex> lock(g_sessionsMutex); sessions = g_sessions; }
+    const std::string line = "AVATAR_UPDATED\t" + user + "\t" + std::to_string(std::time(nullptr));
+    for (const auto& session : sessions) session->SendLine(line);
+}
 
 /** 组一个 WebSocket 文本帧。载荷小于 126 字节时用 7 位长度，够用（一行聊天不会超过）。 */
 std::string MakeWsFrame(const std::string& text) {
@@ -980,7 +1050,7 @@ const char* kIndexHtml = R"HTML(<!doctype html>
     <div class="chat-head"><div><span class="eyebrow">当前会话</span><h1 id="where">选择会话</h1></div><button id="contextToggle" class="ghost" aria-label="查看成员" aria-expanded="false" aria-controls="contextPanel" title="查看成员"><svg class="icon"><use href="/assets/icons.svg#i-users"/></svg><span>成员</span></button></div>
     <div id="log" role="region" aria-label="聊天记录" tabindex="0"></div>
 <footer id="chatFooter">
-  <div id="markdownEditor" class="markdown-editor" data-view="edit" hidden>
+  <div id="markdownEditor" class="markdown-editor" data-view="split" hidden>
     <div class="markdown-toolbar" role="toolbar" aria-label="Markdown 编辑工具">
       <strong>Markdown</strong>
       <button type="button" class="ghost" data-md-wrap="**" title="粗体">B</button>
@@ -994,7 +1064,7 @@ const char* kIndexHtml = R"HTML(<!doctype html>
       <div class="markdown-views" role="group" aria-label="编辑器视图">
         <button type="button" class="ghost active" data-md-view="edit">编辑</button>
         <button type="button" class="ghost" data-md-view="preview">预览</button>
-        <button type="button" class="ghost" data-md-view="split">分屏</button>
+        <button type="button" class="ghost active" data-md-view="split">原文 + 预览</button>
       </div>
     </div>
     <div class="markdown-workspace">
@@ -1019,6 +1089,8 @@ const char* kIndexHtml = R"HTML(<!doctype html>
 <div id="profileMenu" hidden role="menu" aria-label="个人信息与设置">
   <div class="profile-name"><span id="profileName">未登录</span><span class="profile-sub">DChat 账号</span></div>
   <button type="button" id="profileAccount" role="menuitem">账号与安全</button>
+  <button type="button" id="profileAvatar" role="menuitem">更换头像</button>
+  <input type="file" id="avatarFile" accept="image/png,image/jpeg,image/webp" hidden>
   <button type="button" id="profileAppearance" role="menuitem">外观设置</button>
   <button type="button" id="profileLogout" role="menuitem">退出登录</button>
 </div>
@@ -1042,6 +1114,7 @@ const char* kIndexHtml = R"HTML(<!doctype html>
 </form></div>
 <meta id="dchatConfig" data-room="__ROOM_ID__" data-upload-mb="__UPLOAD_MB__" data-chat-color="__CHATCOLOR__">
 <script src="/assets/auth.js"></script>
+<script src="/assets/chat/avatar.js"></script>
 <script src="/assets/chat/app.js"></script>
 <script src="/assets/chat/markdown-editor.js"></script>
 <!-- ==================== 房间面板 / 语音 / 指令面板 ==================== -->
@@ -1818,7 +1891,22 @@ void ServeConnection(dchat::sock::Handle handle) {
         return;
     }
 
-    if (route == "/auth/state" || route == "/auth/session" || route == "/auth/logout") {
+    if (route.rfind("/avatar/", 0) == 0 && method == "GET") {
+        const std::string key = route.substr(8);
+        if (key.empty() || key.size() > 128 || key.size() % 2 != 0 ||
+            !std::all_of(key.begin(), key.end(), [](unsigned char ch) {
+                return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+            })) {
+            reply("400 Bad Request", "text/plain; charset=utf-8", "bad avatar key");
+        } else {
+            std::ifstream input(std::filesystem::path("avatars") / (key + ".webp"), std::ios::binary);
+            if (!input) reply("404 Not Found", "text/plain; charset=utf-8", "avatar not found");
+            else {
+                const std::string body((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+                reply("200 OK", "image/webp", body);
+            }
+        }
+    } else if (route == "/auth/state" || route == "/auth/session" || route == "/auth/logout") {
         ServeWebAuth(handle, request);
     } else if (route == "/" || route == "/index.html") {
         // 也要走一次 FillRoom（房间号填空）：否则页面里留着字面量 "__ROOM_ID__"，
