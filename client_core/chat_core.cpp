@@ -176,6 +176,7 @@ void ChatCore::Notice(const std::string& text, ChatMessage::Kind kind) {
 }
 
 void ChatCore::Push(ChatMessage message) {
+    if (replayingHistory_) message.historySeq = activeHistorySeq_;
     if (delegate_) delegate_->OnChatMessage(message);
 }
 
@@ -248,6 +249,40 @@ void ChatCore::HandleLine(const std::string& line) {
     }
     if (message.command == "SESSION_VALID" || message.command == "SESSION_INVALID") {
         if (delegate_) delegate_->OnSessionChecked(message.command == "SESSION_VALID");
+        return;
+    }
+    if (message.command == "MSEARCH_HIT" && words.size() >= 6) {
+        unsigned long long seq = 0;
+        if (ParseUint64(words[2], &seq) && delegate_) {
+            ChatSearchHit hit;
+            hit.requestId = words[0];
+            hit.roomId = words[1];
+            hit.seq = seq;
+            hit.time = words[3] == "-" ? "" : words[3];
+            hit.sender = DecodeB64(words[4]);
+            hit.text = DecodeB64(words[5]);
+            delegate_->OnMessageSearchHit(hit);
+        }
+        return;
+    }
+    if (message.command == "MSEARCH_END" && words.size() >= 2) {
+        unsigned long long before = 0;
+        if (ParseUint64(words[1], &before) && delegate_)
+            delegate_->OnMessageSearchEnd(words[0], before);
+        return;
+    }
+    if (message.command == "MSEARCH_ERROR" && words.size() >= 2) {
+        if (delegate_) delegate_->OnMessageSearchError(words[0], DecodeB64(words[1]));
+        return;
+    }
+    if (message.command == "MSEARCH_OPENED" && words.size() >= 2) {
+        unsigned long long seq = 0;
+        if (ParseUint64(words[1], &seq)) {
+            currentRoom_ = words[0];
+            members_.clear();
+            ForgetDisplayedHistory(currentRoom_);
+            if (delegate_) delegate_->OnHistoryOpened(currentRoom_, seq);
+        }
         return;
     }
     if (message.command == "KNOWN") {
@@ -339,6 +374,20 @@ bool ChatCore::SendMessage(const std::string& text) {
 bool ChatCore::RequestSessionToken() {
     return !selfNick_.empty() && connection_.Encrypted() &&
         connection_.SendLine(BuildLine("SESSION_CREATE"));
+}
+
+bool ChatCore::SearchMessages(const std::string& requestId, const std::string& roomId,
+                              const std::string& query, const std::string& sender,
+                              unsigned long long before) {
+    if (selfNick_.empty() || !roomsCapable_) return false;
+    return connection_.SendLine(BuildLine("MSEARCH", requestId + " " + roomId + " " +
+        Base64Encode(query) + " " + (sender.empty() ? "-" : Base64Encode(sender)) + " " +
+        std::to_string(before)));
+}
+
+bool ChatCore::OpenHistoryAt(const std::string& roomId, unsigned long long seq) {
+    return !selfNick_.empty() && roomsCapable_ && seq != 0 &&
+        connection_.SendLine(BuildLine("MSEARCH_OPEN", roomId + " " + std::to_string(seq)));
 }
 
 void ChatCore::SetColorEnabled(bool enabled) {
@@ -852,7 +901,7 @@ bool ChatCore::HandleRoomLine(const std::string& command, const std::vector<std:
             line.kind = own ? ChatMessage::Kind::Own : ChatMessage::Kind::Say;
             line.nick = words[1];
             line.time = time;
-            line.text = JoinWords(words, 2);
+            line.text = UnescapeText(JoinWords(words, 2));
             // 不在当前会话里就标上房间 —— 终端是一条流，不标就分不清是哪条线来的
             if (words[0] != currentRoom_) {
                 const RoomInfo* room = FindRoom(words[0]);
@@ -907,7 +956,13 @@ bool ChatCore::HandleRoomLine(const std::string& command, const std::vector<std:
             room.kind = "dm";
             room.name = words[1];
             UpsertRoom(room);
-            Notice("私聊已建立：" + words[1] + "（" + words[0] + "），/open " + words[0] + " 切过去");
+            if (words.size() >= 3 && words[2] == "1") {
+                currentRoom_ = words[0];
+                members_.clear();
+                Notice("已切换到私聊：" + words[1]);
+            } else {
+                Notice("私聊已建立：" + words[1] + "（" + words[0] + "），/open " + words[0] + " 切过去");
+            }
         }
         return true;
     }
@@ -979,8 +1034,11 @@ bool ChatCore::HandleRoomLine(const std::string& command, const std::vector<std:
                 lastHistorySeq_[room] = seq;
             }
             const bool previousReplay = replayingHistory_;
+            const unsigned long long previousSeq = activeHistorySeq_;
             replayingHistory_ = true;
+            activeHistorySeq_ = seq;
             HandleLine(JoinWords(words, 2));
+            activeHistorySeq_ = previousSeq;
             replayingHistory_ = previousReplay;
         }
         return true;

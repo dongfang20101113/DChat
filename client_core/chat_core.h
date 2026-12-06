@@ -40,6 +40,7 @@ struct ChatMessage {
     bool hasColor = false;        // 正文里有没有色码（界面据此决定要不要解析）
     std::string fileId;           // 附件 ID（Kind::FileOffer 才有）
     bool isVoice = false;         // 附件是不是语音
+    unsigned long long historySeq = 0; // RHIST 序号；实时消息为 0
     bool valid = false;           // 解析成功（无效的不要显示）
 };
 
@@ -76,6 +77,15 @@ struct GroupHit {
     std::string joinMode;
 };
 
+struct ChatSearchHit {
+    std::string requestId;
+    std::string roomId;
+    unsigned long long seq = 0;
+    std::string time;
+    std::string sender;
+    std::string text;
+};
+
 /** 界面要实现的回调。全都在接收线程上触发。 */
 class ChatCoreDelegate {
 public:
@@ -84,6 +94,17 @@ public:
     virtual void OnSessionCreated(const std::string& token) { (void)token; }
     virtual void OnSessionRevoked() {}
     virtual void OnSessionChecked(bool valid) { (void)valid; }
+    virtual void OnMessageSearchHit(const ChatSearchHit& hit) { (void)hit; }
+    virtual void OnMessageSearchEnd(const std::string& requestId,
+                                    unsigned long long nextBefore) {
+        (void)requestId; (void)nextBefore;
+    }
+    virtual void OnMessageSearchError(const std::string& requestId, const std::string& reason) {
+        (void)requestId; (void)reason;
+    }
+    virtual void OnHistoryOpened(const std::string& roomId, unsigned long long seq) {
+        (void)roomId; (void)seq;
+    }
     virtual void OnConnected(bool encrypted, const std::string& fingerprint,
                              const TrustDecision& trust) = 0;
     virtual void OnLoggedIn(const std::string& nick) = 0;
@@ -150,6 +171,10 @@ public:
     /** 发一条聊天消息（会自动走多行转义）。 */
     bool SendMessage(const std::string& text);
     bool RequestSessionToken();
+    bool SearchMessages(const std::string& requestId, const std::string& roomId,
+                        const std::string& query, const std::string& sender,
+                        unsigned long long before);
+    bool OpenHistoryAt(const std::string& roomId, unsigned long long seq);
 
     /** 输入框里回车：本地指令就地处理，其余发给服务器。 */
     void SubmitInput(const std::string& text);
@@ -268,6 +293,7 @@ private:
     std::string currentRoom_;
     bool roomsCapable_ = false;
     bool replayingHistory_ = false;
+    unsigned long long activeHistorySeq_ = 0;
     // 每个房间已经显示到第几条历史。用来给 RHIST 去重：
     // 每次切进一个房间服务端都会把历史重放一遍，**不去重就会越切越长**
     // （同一段历史被追加多次，屏幕上出现好几个「以上是历史消息」）。

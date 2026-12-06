@@ -24,6 +24,7 @@
 
 #include "protocol.h"
 #include "history_store.h"
+#include "message_search.h"
 #include "register_guard.h"
 #include "auth.h"
 #include "session_tokens.h"
@@ -1050,6 +1051,7 @@ struct Client {
     // 正在上传的文件（收齐后由服务器暂存，别人点击下载时才发出去）
     std::shared_ptr<PendingUpload> upload;
     std::chrono::steady_clock::time_point lastMessage{};  // chatinterval 用：上一条消息的时间
+    std::chrono::steady_clock::time_point lastMessageSearch{};
 
     // ---- 多会话（私聊 / 群聊）----
     // 当前会话：MSG 发到这里。默认大厅 —— 老客户端从不下发 ROOM 命令，
@@ -2532,7 +2534,9 @@ bool OpenDirectMessage(const std::shared_ptr<Client>& client, const std::string&
     // 那句会掉进大厅（实测踩过：私聊里发"私聊一句"，大厅里所有人都看到了）。
     // 客户端再补一条 ROOM 也救不了 —— 消息已经发出去了。
     client->currentRoom = roomId;
-    client->SendLine(dchat::BuildLine("GDMLINK", roomId + " " + peer));
+    // Third field marks the initiator. Older clients ignore it; shared client_core
+    // uses it to keep its selected room in sync with the server's DM route.
+    client->SendLine(dchat::BuildLine("GDMLINK", roomId + " " + peer + " 1"));
     SendWholeRoomTo(client, roomId);
     // 对方在线的话，让他那边立刻多出这个会话，不用等他重新登录
     for (const auto& other : ClientSnapshot()) {
@@ -3065,6 +3069,95 @@ bool HandleLine(const std::shared_ptr<Client>& client, const std::string& line) 
     if (msg.command == "ROOMS") {
         if (!RequireRoomsFeature(client)) return true;
         SendRoomList(client);
+        return true;
+    }
+
+    if (msg.command == "MSEARCH") {
+        if (!RequireRoomsFeature(client)) return true;
+        const std::vector<std::string> words = msg.Words();
+        if (words.size() != 5 || words[0].empty() || words[0].size() > 32 ||
+            !std::all_of(words[0].begin(), words[0].end(), [](unsigned char c) {
+                return std::isalnum(c) || c == '-' || c == '_';
+            })) {
+            client->SendLine(Timed("ERROR", "消息搜索参数无效"));
+            return true;
+        }
+        const auto searchError = [&](const std::string& reason) {
+            client->SendLine(dchat::BuildLine("MSEARCH_ERROR",
+                words[0] + " " + dchat::Base64Encode(reason)));
+        };
+        const auto now = std::chrono::steady_clock::now();
+        if (client->lastMessageSearch.time_since_epoch().count() != 0 &&
+            now - client->lastMessageSearch < std::chrono::milliseconds(300)) {
+            searchError("搜索太频繁，请稍后再试");
+            return true;
+        }
+        client->lastMessageSearch = now;
+        std::string query, sender;
+        unsigned long long before = 0;
+        if (!DecodeTextArg(words[2], &query) ||
+            (words[3] != "-" && !DecodeTextArg(words[3], &sender)) ||
+            !dchat::ParseUint64(words[4], &before) || query.empty() || query.size() > 200 ||
+            sender.size() > 64 ||
+            std::any_of(query.begin(), query.end(), [](unsigned char c) { return c < 0x20; })) {
+            searchError("搜索词或发送者无效");
+            return true;
+        }
+        bool member = false;
+        std::vector<dchat::HistoryEntry> entries;
+        {
+            std::lock_guard<std::mutex> lock(g_roomsMutex);
+            const dchat::Room* room = RoomsLocked().Find(words[1]);
+            member = room != nullptr && dchat::IsRoomMember(*room, client->nick);
+            if (member) entries = RoomsLocked().RecentHistory(words[1], kMaxHistoryLines);
+        }
+        if (!member) { searchError("你不在这个会话里"); return true; }
+        const auto page = dchat::SearchMessageHistory(entries, query, sender, before, 40);
+        for (const auto& hit : page.hits) {
+            client->SendLine(dchat::BuildLine("MSEARCH_HIT", words[0] + " " + words[1] + " " +
+                std::to_string(hit.seq) + " " + (hit.time.empty() ? "-" : hit.time) + " " +
+                dchat::Base64Encode(hit.sender) + " " +
+                dchat::Base64Encode(dchat::MessageSearchExcerpt(hit.text, query))));
+        }
+        client->SendLine(dchat::BuildLine("MSEARCH_END",
+            words[0] + " " + std::to_string(page.nextBefore)));
+        return true;
+    }
+
+    if (msg.command == "MSEARCH_OPEN") {
+        if (!RequireRoomsFeature(client)) return true;
+        const std::vector<std::string> words = msg.Words();
+        unsigned long long seq = 0;
+        if (words.size() != 2 || !dchat::ParseUint64(words[1], &seq) || seq == 0) {
+            client->SendLine(Timed("ERROR", "历史定位参数无效"));
+            return true;
+        }
+        bool member = false;
+        std::vector<dchat::HistoryEntry> entries;
+        {
+            std::lock_guard<std::mutex> lock(g_roomsMutex);
+            const dchat::Room* room = RoomsLocked().Find(words[0]);
+            member = room != nullptr && dchat::IsRoomMember(*room, client->nick);
+            if (member) entries = RoomsLocked().RecentHistory(words[0], kMaxHistoryLines);
+        }
+        if (!member) {
+            client->SendLine(Timed("ERROR", "你不在这个会话里"));
+            return true;
+        }
+        const auto window = dchat::MessageHistoryWindow(entries, seq, 25);
+        if (window.empty()) {
+            client->SendLine(Timed("ERROR", "这条消息已不在服务器保留的历史中"));
+            return true;
+        }
+        client->currentRoom = words[0];
+        client->SendLine(dchat::BuildLine("MSEARCH_OPENED",
+            words[0] + " " + std::to_string(seq)));
+        SendRoomInfoTo(client, words[0]);
+        SendRoomMembersTo(client, words[0]);
+        for (const auto& entry : window)
+            client->SendLine(dchat::BuildLine("RHIST", words[0] + " " +
+                std::to_string(entry.seq) + " " + entry.line));
+        client->SendLine(dchat::BuildLine("RHIST_END", words[0]));
         return true;
     }
 
