@@ -39,11 +39,12 @@
     trigger.setAttribute('aria-label', active ? '返回普通输入框' : '切换 Markdown 编辑模式');
     if (active) { refresh(); source.focus(); }
     else inputEl.focus();
+    window.DChatDrafts?.save();
   }
   trigger.addEventListener('click', toggle);
   exit.addEventListener('click', () => { if (active) toggle(); });
-  source.addEventListener('input', refresh);
-  source.addEventListener('compositionend', refresh);
+  source.addEventListener('input', () => { refresh(); window.DChatDrafts?.schedule(); });
+  source.addEventListener('compositionend', () => { refresh(); window.DChatDrafts?.save(); });
   source.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.isComposing) {
       event.preventDefault(); submit();
@@ -52,6 +53,7 @@
   editor.querySelectorAll('[data-md-view]').forEach((button) => button.addEventListener('click', () => {
     editor.dataset.view = button.dataset.mdView;
     editor.querySelectorAll('[data-md-view]').forEach((item) => item.classList.toggle('active', item === button));
+    window.DChatDrafts?.save();
     if (button.dataset.mdView !== 'preview') source.focus();
   }));
   editor.querySelectorAll('[data-md-wrap],[data-md-prefix],[data-md-code],[data-md-link]').forEach((button) => button.addEventListener('click', () => {
@@ -74,11 +76,26 @@
     }
     source.setRangeText(replacement, start, end, 'end');
     source.setSelectionRange(start + begin, start + replacement.length - finish);
-    refresh(); source.focus();
+    refresh(); source.focus(); window.DChatDrafts?.save();
   }));
   window.DChatMarkdown = {
     active: () => active,
     value: () => source.value,
-    clear: () => { source.value = ''; refresh(); source.focus(); }
+    snapshot: () => ({plain:composerText(), markdown:source.value, active, view:editor.dataset.view}),
+    restore: (draft) => {
+      inputEl.textContent = draft?.plain || '';
+      source.value = draft?.markdown || '';
+      active = !!draft?.active;
+      editor.dataset.view = ['edit', 'preview', 'split'].includes(draft?.view) ? draft.view : 'split';
+      editor.querySelectorAll('[data-md-view]').forEach((button) =>
+        button.classList.toggle('active', button.dataset.mdView === editor.dataset.view));
+      editor.hidden = !active; inputEl.hidden = active;
+      trigger.classList.toggle('active', active);
+      trigger.setAttribute('aria-pressed', String(active));
+      trigger.textContent = active ? '普通输入' : 'MD';
+      trigger.setAttribute('aria-label', active ? '返回普通输入框' : '切换 Markdown 编辑模式');
+      refresh();
+    },
+    clear: () => { source.value = ''; refresh(); source.focus(); window.DChatDrafts?.save(); }
   };
 })();

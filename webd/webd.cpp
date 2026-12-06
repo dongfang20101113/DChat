@@ -1080,6 +1080,7 @@ const char* kIndexHtml = R"HTML(<!doctype html>
        data-placeholder="说点什么…（Enter 发送，Shift+Enter 换行；可拖入/粘贴图片和文件）"></div>
   <button class="ghost" id="pick" disabled title="发文件（上限 __UPLOAD_MB__ MB）" aria-label="添加文件"><svg class="icon"><use href="/assets/icons.svg#i-clip"/></svg></button>
   <button class="ghost" id="mdPick" title="切换 Markdown 编辑模式" aria-label="切换 Markdown 编辑模式" aria-pressed="false">MD</button>
+  <button class="ghost" id="clearDraft" type="button" title="清空当前会话草稿" aria-label="清空当前会话草稿">清空</button>
   <button class="ghost" id="mic" disabled title="按住说话（点一下开始，再点一下发送）" aria-label="录制语音"><svg class="icon"><use href="/assets/icons.svg#i-mic"/></svg></button>
   <button id="send" disabled>发送</button>
   </div>
@@ -1118,6 +1119,7 @@ const char* kIndexHtml = R"HTML(<!doctype html>
 <script src="/assets/auth.js"></script>
 <script src="/assets/chat/avatar.js"></script>
 <script src="/assets/chat/media-status.js"></script>
+<script src="/assets/chat/drafts.js"></script>
 <script src="/assets/chat/app.js"></script>
 <script src="/assets/chat/markdown-editor.js"></script>
 <!-- ==================== 房间面板 / 语音 / 指令面板 ==================== -->

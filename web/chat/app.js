@@ -201,6 +201,29 @@ unreadDividerEl.textContent = '以下是未读消息';
 let replayPending = false;
 let replayTimer = null;
 const viewRoom = () => wantRoom || currentRoom;
+let draftRoom = '';
+let draftUser = '';
+let draftTimer = null;
+function saveDraft() {
+  clearTimeout(draftTimer);
+  if (!draftRoom || !draftUser || !window.DChatMarkdown) return;
+  const draft = window.DChatMarkdown.snapshot();
+  draft.plain = draft.plain.replace(/\[\[file:staged:[^\]]+\]\]/g, '').trim();
+  if (/^\/(?:cp|changepassword|login|register)\b/i.test(draft.plain)) return;
+  window.DChatDraftStore.write(draftUser, draftRoom, draft);
+}
+function changeDraftRoom(room) {
+  if (!room || !window.__MINE__ || !window.DChatMarkdown ||
+      (room === draftRoom && window.__MINE__ === draftUser)) return;
+  saveDraft();
+  draftRoom = room; draftUser = window.__MINE__;
+  window.DChatMarkdown.restore(window.DChatDraftStore.read(draftUser, draftRoom));
+}
+window.DChatDrafts = {save:saveDraft, schedule:() => {
+  clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 250);
+}};
+inputEl.addEventListener('input', window.DChatDrafts.schedule);
+window.addEventListener('pagehide', saveDraft);
 function nearBottom() {
   return logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 72;
 }
@@ -283,6 +306,7 @@ function goRoom(id, push) {
   if (!id) return;
   if (id === currentRoom) return;
   rememberScroll();
+  saveDraft();
   wantRoom = id;
   updateUnreadIndicator();
   if (push) history.pushState({room: id}, '', '/room/' + encodeURIComponent(id));
@@ -857,7 +881,10 @@ function setState(text, on) {
   stateEl.textContent = text;
   stateEl.className = on ? 'on' : '';
 }
-function send(line) { if (ws && ws.readyState === 1) ws.send(line); }
+function send(line) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+  try { ws.send(line); return true; } catch (_) { return false; }
+}
 
 // ---- 连接：手动登录和自动登录共用这一个函数 ----
 let credentials = null;      // 有值 = 断开后要自动重连
@@ -1020,11 +1047,14 @@ function connect(host, user, pass, reg) {
         break;
       }
       // ---- 左侧会话选择器：网关每秒比对一次，变了才推 ----
-      case 'ROOMS':   roomBuf = []; currentRoom = f[2] || ''; updateUnreadIndicator(); break;
+      case 'ROOMS':   roomBuf = []; currentRoom = f[2] || ''; updateUnreadIndicator();
+        if (loggedIn) changeDraftRoom(viewRoom());
+        break;
       case 'ROOM':    roomBuf.push(f); break;
       case 'ROOMS_END': renderRooms(); break;
       // 切房清屏：网关在 /open 时发这个，避免上一个房间的消息留在屏幕上
       case 'CLEAR':
+        changeDraftRoom(viewRoom());
         replayPending = true;
         clearTimeout(replayTimer);
         replayTimer = setTimeout(finishReplay, 10000);
@@ -1149,6 +1179,7 @@ function connect(host, user, pass, reg) {
           for (const id of visibleImageIds) queueImage(id);
           pumpImageQueue();
           window.__MINE__ = f[2] || '';   // 记下自己的昵称，在线名单里要标「这是我」
+          changeDraftRoom(viewRoom());
           document.getElementById('profileName').textContent = window.__MINE__;
           window.DChatAvatar.decorate(profileTriggerEl, window.__MINE__ || '');
           setComposerEnabled(true); sendEl.disabled = false; pickEl.disabled = false;
@@ -1307,13 +1338,18 @@ async function submit() {
   if (sending) return;
   if (window.DChatMarkdown && window.DChatMarkdown.active()) {
     const text = window.DChatMarkdown.value().trim();
-    if (!text || !loggedIn || !ws || ws.readyState !== WebSocket.OPEN) return;
-    send('TEXT\t' + text);
+    if (!text) return;
+    if (!loggedIn || !send('TEXT\t' + text)) {
+      add('err', '连接不可用，Markdown 草稿已保留'); saveDraft(); return;
+    }
     window.DChatMarkdown.clear();
     return;
   }
   const raw = composerText();
   if (!raw) return;
+  if (!loggedIn || !ws || ws.readyState !== WebSocket.OPEN) {
+    add('err', '连接不可用，草稿已保留'); saveDraft(); return;
+  }
   let text = raw;
   const tokens = [...raw.matchAll(/\[\[file:staged:([A-Za-z0-9]+)\|([^\]]*)\]\]/g)];
   if (tokens.length) {
@@ -1339,8 +1375,9 @@ async function submit() {
   // 在聊天框里直接敲 /cp <新密码>：和「账号」页签走同一条路 —— 先记下新密码，
   // 等服务端回「密码已修改」再把本机记住的那一份换掉。
   notePasswordChange(text);
-  send('INPUT\t' + text);
+  if (!send('INPUT\t' + text)) { add('err', '发送失败，草稿已保留'); saveDraft(); return; }
   clearComposer();
+  saveDraft();
 }
 const roomsEl = document.getElementById('rooms');
 const roomItemsEl = document.getElementById('roomItems');
@@ -1477,6 +1514,14 @@ let uploadWaiters = [];
 
 /** 已放进输入框、但还没上传的附件：key -> {file, name}。 */
 const stagedFiles = new Map();
+document.getElementById('clearDraft').addEventListener('click', () => {
+  stagedFiles.clear();
+  clearComposer();
+  if (window.DChatMarkdown) window.DChatMarkdown.clear();
+  saveDraft();
+  if (window.DChatMarkdown?.active()) document.getElementById('markdownSource').focus();
+  else inputEl.focus();
+});
 let stageSeq = 0;
 
 /**
