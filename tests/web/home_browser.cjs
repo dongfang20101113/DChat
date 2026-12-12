@@ -79,7 +79,17 @@ async function run() {
     };
     const msg = '**' + user + '**';
     await page.fill('#idea',msg);
-    await page.click('.submit');
+    assert.equal(await page.getAttribute('#loginLink','href'),'/chat');
+    for (const selector of ['.actions .btn', '#nav a.mobile[href="/download"]', '.end .btn']) {
+      const mobile = selector.startsWith('#nav');
+      await page.setViewportSize({width:mobile ? 375 : 1440,height:800});
+      if (mobile) await page.click('#menu');
+      const [download] = await Promise.all([page.waitForEvent('popup'),page.click(selector)]);
+      await download.waitForURL(base.origin + '/download');
+      await download.close();
+      assert.equal(await page.inputValue('#idea'),msg);
+    }
+    await page.click('#loginLink');
     await login(true);
     assert.equal(page.url(),base.origin + '/chat');
     assert.equal(await page.inputValue('#markdownSource'),'@小d\n' + msg);
