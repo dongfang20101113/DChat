@@ -80,7 +80,11 @@ void ChatUi::OnOnlineNicks(const std::vector<std::string>& nicks) {
     (void)nicks;
 }
 
-void ChatUi::OnTransferProgress(const std::string& text) { PrintLine(text); }
+void ChatUi::OnTransferProgress(const std::string& text) {
+    // 终端需要保留 FILE_OFFER 的附件 ID 和最终保存路径，但逐块百分比会刷屏。
+    if (text.rfind("接收 ", 0) == 0) return;
+    PrintLine(text);
+}
 
 void ChatUi::OnMessageSearchHit(const ChatSearchHit& hit) {
     {

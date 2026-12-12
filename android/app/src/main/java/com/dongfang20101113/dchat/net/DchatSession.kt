@@ -775,7 +775,6 @@ object DchatSession {
                 return
             }
 
-            var sent = 0L
             val buffer = ByteArray(FILE_CHUNK_BYTES)
             spool.inputStream().use { stream ->
                 while (true) {
@@ -786,13 +785,13 @@ object DchatSession {
                         appendLocalError("发送中断：连接已断开")
                         return
                     }
-                    sent += read
                 }
             }
-            connection.send(makeFileEnd(transferId))
-            _state.value = _state.value.reduce(
-                ServerLine.Sys("", "已发送文件：$safeName（${sent / 1024} KB）"), nowTime(),
-            )
+            if (!connection.send(makeFileEnd(transferId))) {
+                appendLocalError("发送失败：连接已断开")
+                return
+            }
+            // 服务端 FILE_OFFER 会生成文件卡片；不再额外显示一条成功日志。
         } catch (e: Exception) {
             appendLocalError("发送失败：${e.message}")
         }

@@ -155,6 +155,7 @@ public:
     }
 
     void OnTransferProgress(const std::string& text) override {
+        if (text.rfind("接收 ", 0) == 0) return;
         DChatWindowController* strong = controller;
         if (!strong) return;
         const std::string copy = text;

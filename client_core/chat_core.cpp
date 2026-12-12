@@ -460,19 +460,14 @@ void ChatCore::SubmitInput(const std::string& text) {
             Notice("用法：/send <文件路径>", ChatMessage::Kind::Error);
             return;
         }
-        Notice("正在上传 " + arg + " …");
         std::string error;
         const std::string localId = files_->Upload(arg, std::string(), &error);
         if (localId.empty()) {
             Notice("上传失败：" + error, ChatMessage::Kind::Error);
             return;
         }
-        // 服务器会自己分配附件 id（形如 F1）并在 FILE_OFFER 里广播回来；
-        // 那条广播很快就到。能立刻拿到 id 就说清楚怎么下载。
-        const std::string serverId = files_->ServerIdFor(localId);
-        Notice(serverId.empty()
-                   ? "文件已上传，等服务器确认附件 id…"
-                   : ("文件已上传（id=" + serverId + "），可以 /get " + serverId + " 下载"));
+        // FILE_OFFER 是服务端的确认，同时给出可下载的附件 ID。
+        // 成功时不再添加一条本地提示；失败仍由上面的错误分支显示。
         return;
     }
     if (name == "/get") {

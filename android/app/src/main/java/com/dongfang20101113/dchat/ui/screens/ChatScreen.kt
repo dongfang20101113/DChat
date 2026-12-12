@@ -446,7 +446,8 @@ private fun ChatPane(
                                 )
                             }
 
-                            item.isSticker -> StickerRow(item, metrics) { onDownload(item.fileId) }
+                            item.isSticker || item.isInlineImage ->
+                                StickerRow(item, metrics, state.selfNick) { onDownload(item.fileId) }
                             else -> FileCardRow(item, metrics) { onDownload(item.fileId) }
                         }
                 }
