@@ -13,6 +13,9 @@ Keep port 80 reachable for ACME HTTP-01 validation.
 The production nginx site is `tools/nginx-dchat-ip.conf`. Certificate paths are
 `/etc/letsencrypt/live/120.26.223.225/{fullchain,privkey}.pem`. Check renewal with
 `sudo /snap/bin/certbot renew --dry-run`, then check `nginx` and `dchat-webd`.
+The IP HTTPS host is the nginx default for port 443 because clients connecting
+to an IP address can omit SNI. Keep `default_server` on that host when adding
+name-based HTTPS hosts, or the IP address will receive a domain certificate.
 
 For requests to `http://dchat.xin` that reach this nginx instance, a temporary
 302 redirect leads to the HTTPS IP entry. It uses `Cache-Control: no-store` so
