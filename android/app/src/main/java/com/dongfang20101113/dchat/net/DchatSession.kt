@@ -11,6 +11,7 @@ import com.dongfang20101113.dchat.protocol.FILE_CHUNK_BYTES
 import com.dongfang20101113.dchat.protocol.GroupHit
 import com.dongfang20101113.dchat.protocol.HALL_ID
 import com.dongfang20101113.dchat.protocol.JoinMode
+import com.dongfang20101113.dchat.protocol.MessageSearchLine
 import com.dongfang20101113.dchat.protocol.RoomIdError
 import com.dongfang20101113.dchat.protocol.RoomLine
 import com.dongfang20101113.dchat.protocol.RoomPrefs
@@ -106,6 +107,7 @@ object DchatSession {
     private lateinit var settings: SettingsStore
 
     private val _state = MutableStateFlow(ChatState())
+    private var messageSearchSerial = 0L
     val state: StateFlow<ChatState> = _state.asStateFlow()
 
     /** 正在下载的文件：fileId → 累积字节。 */
@@ -164,6 +166,31 @@ object DchatSession {
 
         scope.launch {
             connection.lines.collect { raw ->
+                val searchLine = MessageSearchLine.parse(raw)
+                if (searchLine != null) {
+                    val current = _state.value
+                    _state.value = when (searchLine) {
+                        is MessageSearchLine.Hit -> if (searchLine.requestId == current.messageSearchRequest &&
+                            searchLine.roomId == current.messageSearchRoom)
+                            current.copy(messageSearchHits = current.messageSearchHits + searchLine) else current
+                        is MessageSearchLine.End -> if (searchLine.requestId == current.messageSearchRequest)
+                            current.copy(messageSearchNextBefore = searchLine.nextBefore,
+                                messageSearchLoading = false) else current
+                        is MessageSearchLine.Error -> if (searchLine.requestId == current.messageSearchRequest)
+                            current.copy(messageSearchError = searchLine.reason,
+                                messageSearchLoading = false) else current
+                        is MessageSearchLine.Opened -> {
+                            val switched = current.switchRoom(searchLine.roomId)
+                            switched.clearRoomHistory(searchLine.roomId).copy(
+                                lastHistorySeq = switched.lastHistorySeq - searchLine.roomId,
+                                messageSearchOpenedSeq = searchLine.seq,
+                                messageSearchTargetIndex = -1,
+                                messageSearchHistoryReady = false,
+                            )
+                        }
+                    }
+                    return@collect
+                }
                 // ---- 先试多会话行 ----
                 //
                 // 顺序很关键：**必须先试 [RoomLine]**。反过来的话，
@@ -378,13 +405,60 @@ object DchatSession {
 
     /** 切到某个会话。记录区与未读由状态层**对调**（不是清空重填），不走网络。 */
     fun selectRoom(roomId: String) {
-        _state.value = _state.value.switchRoom(roomId)
+        val current = _state.value
+        _state.value = current.switchRoom(roomId).let { switched ->
+            if (roomId == current.currentRoomId) switched else switched.copy(
+                messageSearchRequest = "", messageSearchRoom = "",
+                messageSearchHits = emptyList(), messageSearchNextBefore = 0,
+                messageSearchLoading = false, messageSearchError = null,
+                messageSearchOpenedSeq = 0, messageSearchTargetIndex = -1,
+                messageSearchHistoryReady = false,
+            )
+        }
         if (_state.value.roomsEnabled) sendRoomCommand("ROOM", roomId)
     }
 
     /** 发一条多会话命令（群设置、审核、踢人、建群、搜索……）。 */
     fun sendRoomCommand(command: String, rest: String = "") {
         scope.launch { connection.send(buildLine(command, rest)) }
+    }
+
+    fun searchMessages(query: String, sender: String = "", before: Long = 0L) {
+        val cleanQuery = query.trim()
+        val cleanSender = sender.trim()
+        if (cleanQuery.isEmpty() || cleanQuery.toByteArray().size > 200 ||
+            cleanSender.toByteArray().size > 64 || !_state.value.roomsEnabled) return
+        val requestId = "android${++messageSearchSerial}"
+        val roomId = _state.value.currentRoomId
+        val existing = _state.value
+        _state.value = existing.copy(
+            messageSearchRequest = requestId, messageSearchRoom = roomId,
+            messageSearchQuery = cleanQuery, messageSearchSender = cleanSender,
+            messageSearchHits = if (before == 0L) emptyList() else existing.messageSearchHits,
+            messageSearchNextBefore = 0, messageSearchLoading = true, messageSearchError = null,
+        )
+        val args = "$requestId $roomId ${base64EncodeString(cleanQuery)} " +
+            "${if (cleanSender.isEmpty()) "-" else base64EncodeString(cleanSender)} $before"
+        scope.launch {
+            if (!connection.send(buildLine("MSEARCH", args))) {
+                _state.value = _state.value.copy(messageSearchLoading = false,
+                    messageSearchError = "搜索发送失败，请检查连接")
+            }
+        }
+    }
+
+    fun moreSearchResults() {
+        val current = _state.value
+        if (current.messageSearchNextBefore > 0 && !current.messageSearchLoading &&
+            current.currentRoomId == current.messageSearchRoom)
+            searchMessages(current.messageSearchQuery, current.messageSearchSender,
+                current.messageSearchNextBefore)
+    }
+
+    fun openSearchHit(seq: Long) {
+        val current = _state.value
+        if (seq <= 0 || current.currentRoomId != current.messageSearchRoom) return
+        sendRoomCommand("MSEARCH_OPEN", "${current.messageSearchRoom} $seq")
     }
 
     /**
