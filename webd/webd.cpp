@@ -62,6 +62,7 @@ using dchat::web::SafeReleaseName;
 #include "crypto.h"
 #include "socket_util.h"
 #include "web_assets.h"
+#include "github_star.h"
 
 namespace {
 
@@ -2048,6 +2049,38 @@ void ServeConnection(dchat::sock::Handle handle) {
     const std::size_t qmark = route.find('?');
     if (qmark != std::string::npos) route = route.substr(0, qmark);
 
+    const auto headerEnd = request.find("\r\n\r\n");
+    auto starHeader = [&](const std::string& name) {
+        const auto at = headers.find("\r\n" + name + ":");
+        if (at == std::string::npos || at >= headerEnd) return std::string();
+        const auto begin = at + name.size() + 3;
+        return Trim(request.substr(begin,request.find("\r\n",begin)-begin));
+    };
+    auto starEnabled = [&] {
+        return dchat::star::Enabled(starHeader("host"), starHeader("x-forwarded-proto") == "https");
+    };
+    if (route.rfind("/github/star/",0) == 0) {
+        if (!starEnabled()) { reply("404 Not Found","text/plain","GitHub App unavailable"); return; }
+        std::string browser;
+        std::istringstream cookies(starHeader("cookie"));
+        std::string part;
+        while (std::getline(cookies,part,';')) {
+            const std::string key = "__Host-dchat_star=";
+            part = Trim(part);
+            if (part.rfind(key,0) == 0) browser = part.substr(key.size());
+        }
+        const auto result = dchat::star::Handle(path, method, starHeader("origin"),
+            browser, starHeader("x-dchat-star") == "1");
+        const std::string response = "HTTP/1.1 " + result.status +
+            "\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff"
+            "\r\nContent-Security-Policy: " + kPageCsp + "\r\nContent-Type: " +
+            (result.html ? "text/html" : "text/plain") + "; charset=utf-8\r\n" +
+            (result.cookie.empty() ? "" : "Set-Cookie: " + result.cookie + "\r\n") +
+            "Content-Length: " + std::to_string(result.body.size()) + "\r\nConnection: close\r\n\r\n" + result.body;
+        SendAll(handle,response.data(),response.size());
+        return;
+    }
+
     if (route.rfind("/assets/", 0) == 0) {
         const dchat::web::Asset* asset = dchat::web::FindAsset(route);
         if (!asset) { reply("404 Not Found", "text/plain; charset=utf-8", "asset not found"); return; }
@@ -2087,7 +2120,10 @@ void ServeConnection(dchat::sock::Handle handle) {
     } else if (route == "/auth/state" || route == "/auth/session" || route == "/auth/logout") {
         ServeWebAuth(handle, request);
     } else if (route == "/" || route == "/index.html") {
-        reply("200 OK", "text/html; charset=utf-8", FillPage(dchat::web::home_index_html, ""));
+        auto home = FillPage(dchat::web::home_index_html, "");
+        const std::string marker = "__GITHUB_STAR__";
+        home.replace(home.find(marker),marker.size(),starEnabled() ? "true" : "false");
+        reply("200 OK", "text/html; charset=utf-8", home);
     } else if (route == "/chat" || route == "/chat/") {
         // 也要走一次 FillRoom（房间号填空）：否则页面里留着字面量 "__ROOM_ID__"，
         // 前端会把它当成房间名去 /open，等于每次打开首页都白报一条错。
@@ -2993,6 +3029,7 @@ void ServeAdmin(dchat::sock::Handle handle, const std::string& rawRequest) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    dchat::star::Init();
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         auto next = [&]() -> std::string { return (i + 1 < argc) ? argv[++i] : std::string(); };

@@ -68,6 +68,8 @@ def main(binary):
             for path in ("/", "/index.html", "/chat", "/room/test", "/room/test/settings", "/download", "/bot"):
                 assert request(port, path)[0] == 200, path
             home = request(port, "/")[2]
+            assert b'data-star="false"' in home
+            assert request(port, "/github/star/start", "POST")[0] == 404
             assert b'id="idea"' in home and b'__UPLOAD_MB__' not in home
             assert b'id="loginForm"' in request(port, "/chat")[2]
             assert b'data-room="test"' in request(port, "/room/test")[2]
@@ -78,7 +80,7 @@ def main(binary):
             assert status == 404 and "返回聊天".encode() in body
             for name in ("tokens.css", "theme.js", "icons.svg", "chat/page.css",
                          "home/page.css", "home/page.js", "home/sky.js", "home/mark.svg",
-                         "markdown.css", "markdown.js"):
+                         "markdown.css", "markdown.js", "home/star.js"):
                 status, asset_headers, _ = request(port, "/assets/" + name)
                 assert status == 200 and "ETag" in asset_headers, name
                 status, _, body = request(port, "/assets/" + name,

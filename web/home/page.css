@@ -28,6 +28,32 @@ h1,h2,h3,p {margin:0}
 .logo {gap:9px;font-size:24px;font-weight:650;letter-spacing:-1px}
 nav {gap:clamp(24px,2.7vw,48px);position:absolute;left:50%;transform:translateX(-50%);color:color-mix(in srgb,var(--text) 78%,var(--bg))}
 .actions {gap:8px}
+#githubStar {display:flex;gap:6px;align-items:center;justify-content:center;min-height:36px;padding:0 11px;border:1px solid var(--edge);border-radius:10px;color:var(--text);font-size:14px;font-weight:550;background:var(--wash)}
+#githubStar .ic {color:#edc46c;transition:transform .2s,fill .2s;fill:transparent}
+[data-theme="light"] #githubStar .ic {color:#996000}
+#githubStar:is(:hover,.starred) .ic {transform:rotate(-10deg) scale(1.1);fill:currentColor}
+#githubStar:disabled {cursor:default}
+#starNotice {position:fixed;z-index:12;inset:86px var(--gutter) auto auto;padding:14px 18px;max-width:min(380px,90vw);border:1px solid var(--edge);border-radius:14px;background:var(--surface);color:var(--text);box-shadow:0 10px 28px #0002;font-size:14px}
+.star-result {min-height:100svh;display:grid;place-items:center;margin:0;text-align:center;background:var(--bg);color:var(--text)}
+.star-result main {padding:24px}
+.star-result h1 {font-size:48px}
+.star-result p {margin:16px 0 24px}
+.star-result .btn {display:inline-flex}
+@media (max-width:1320px) {
+  #githubStar span {display:none}
+  #githubStar {width:36px;padding:0}
+}
+@media (min-width:981px) and (max-width:1170px) {
+  body[data-star="true"] nav {left:41%;gap:18px}
+}
+@media (min-width:440px) and (max-width:980px) {
+  #githubStar span {display:inline}
+  #githubStar {width:auto;padding:0 10px}
+}
+@media (max-width:365px) {
+  body[data-star="true"] .actions .tool, #githubStar {width:30px}
+  body[data-star="true"] .login {padding:0 3px;font-size:13px}
+}
 .login {margin:0 11px 0 5px;border-left:1px solid var(--edge);padding-left:20px}
 .tool,.submit,.scroll {display:grid;place-items:center;width:36px;height:36px;border-radius:10px;font-size:17px;color:color-mix(in srgb,var(--text) 83%,transparent)}
 .tool:hover,.target:hover,.modes button:hover {background:var(--border);color:var(--text)}
