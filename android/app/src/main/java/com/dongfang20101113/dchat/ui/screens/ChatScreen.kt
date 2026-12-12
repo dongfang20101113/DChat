@@ -1,6 +1,7 @@
 package com.dongfang20101113.dchat.ui.screens
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -101,7 +102,7 @@ import com.dongfang20101113.dchat.voice.bubbleDurationSeconds
 @Composable
 fun ChatScreen(
     state: ChatState,
-    onSend: (String) -> Unit,
+    onSend: (String, (Boolean) -> Unit) -> Unit,
     onSearch: (String, String, Long) -> Unit = { _, _, _ -> },
     onMoreSearch: () -> Unit = {},
     onOpenSearchHit: (Long) -> Unit = {},
@@ -236,7 +237,7 @@ private fun ChatPane(
     modifier: Modifier,
     state: ChatState,
     metrics: ChatMetrics,
-    onSend: (String) -> Unit,
+    onSend: (String, (Boolean) -> Unit) -> Unit,
     onSearch: (String, String, Long) -> Unit,
     onMoreSearch: () -> Unit,
     onOpenSearchHit: (Long) -> Unit,
@@ -255,7 +256,25 @@ private fun ChatPane(
     onColorCodeConsumed: () -> Unit = {},
 ) {
     val colors = LocalDchatColors.current
-    var draft by remember { mutableStateOf(initialDraft) }
+    val context = LocalContext.current
+    val drafts = remember(context) {
+        context.getSharedPreferences("dchat_drafts", Context.MODE_PRIVATE)
+    }
+    val draftKey = remember(state.selfNick, state.currentRoomId) {
+        "${state.selfNick.length}:${state.selfNick}:${state.currentRoomId}"
+    }
+    var draft by remember(draftKey) {
+        mutableStateOf(initialDraft.ifEmpty { drafts.getString(draftKey, "").orEmpty() })
+    }
+    var sending by remember(draftKey) { mutableStateOf(false) }
+    fun updateDraft(value: String) {
+        draft = value
+        if (state.selfNick.isNotEmpty()) {
+            drafts.edit().apply {
+                if (value.isEmpty()) remove(draftKey) else putString(draftKey, value)
+            }.apply()
+        }
+    }
     var showMembers by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -298,7 +317,7 @@ private fun ChatPane(
         if (lastPickedCode.isNotEmpty()) {
             text = text.replaceFirst(lastPickedCode, "")
         }
-        draft = code + text
+        updateDraft(code + text)
         lastPickedCode = code
         onColorCodeConsumed()
     }
@@ -519,7 +538,7 @@ private fun ChatPane(
                                 // 才能拿到，那样改动面更大；先按"追加"来，
                                 // 对聊天输入这个场景够用，也不会让用户困惑。
                                 val (next, _) = EmojiPalette.insert(draft, emoji, draft.length)
-                                draft = next
+                                updateDraft(next)
                             }
                             .padding(horizontal = 6.dp, vertical = 4.dp),
                     )
@@ -658,7 +677,7 @@ private fun ChatPane(
                 }
                 OutlinedTextField(
                     value = draft,
-                    onValueChange = { draft = it },
+                    onValueChange = ::updateDraft,
                     // 支持多行：换行会被转义后发出去，服务端和对方都能正确还原
                     placeholder = { Text("说点什么…（可以换行）", fontSize = metrics.messageFontSp.sp) },
                     maxLines = 6,
@@ -667,12 +686,16 @@ private fun ChatPane(
                 IconButton(
                     onClick = {
                         // 本地先按服务器的限制拦一道，省一次"发出去被拒"的往返
-                        if (state.whyCannotSend(escapeText(draft)) == null) {
-                            onSend(draft)
-                            draft = ""
+                        if (!sending && state.whyCannotSend(escapeText(draft)) == null) {
+                            val submitted = draft
+                            sending = true
+                            onSend(submitted) { sent ->
+                                sending = false
+                                if (sent && draft == submitted) updateDraft("")
+                            }
                         }
                     },
-                    enabled = state.whyCannotSend(escapeText(draft)) == null,
+                    enabled = !sending && state.whyCannotSend(escapeText(draft)) == null,
                 ) {
                     Icon(
                         Icons.Filled.Send,

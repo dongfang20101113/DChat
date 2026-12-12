@@ -582,22 +582,24 @@ object DchatSession {
         )
     }
 
-    fun sendMessage(text: String) {
+    fun sendMessage(text: String, onResult: (Boolean) -> Unit) {
         val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
+        if (trimmed.isEmpty()) { onResult(false); return }
         // 本机指令（/chatcolor 等）就地处理，不发到服务器——
         // 它们只是把色码放进输入框、或往记录区写帮助，不需要联网。
         // 和桌面端 client.cpp 的 HandleLocalCommand 是同一条约定。
-        if (handleLocalCommand(trimmed)) return
+        if (handleLocalCommand(trimmed)) { onResult(true); return }
         // 换行必须先转义才能过行式协议（否则会被 buildLine 丢掉），
         // 服务端的 maxtextlen / maxtextlines 也是按转义后的形态统计的。
         val escaped = escapeText(trimmed)
         scope.launch {
-            if (!connection.send(makeMessage(escaped))) {
+            val sent = connection.send(makeMessage(escaped))
+            if (!sent) {
                 _state.value = _state.value.reduce(
                     ServerLine.Error("", "消息发送失败，连接可能已断开"), nowTime(),
                 )
             }
+            withContext(Dispatchers.Main) { onResult(sent) }
         }
     }
 
