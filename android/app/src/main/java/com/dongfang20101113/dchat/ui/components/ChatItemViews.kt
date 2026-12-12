@@ -1,5 +1,7 @@
 package com.dongfang20101113.dchat.ui.components
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -47,6 +50,8 @@ import com.dongfang20101113.dchat.ui.layout.announceMaxWidthDp
 import com.dongfang20101113.dchat.ui.layout.noticeMaxWidthDp
 import com.dongfang20101113.dchat.ui.theme.LocalDchatColors
 import com.dongfang20101113.dchat.voice.playbackFraction
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * 聊天记录里各种条目的绘制。
@@ -220,12 +225,13 @@ fun NoticeRow(item: ChatItem.NoticeItem, metrics: ChatMetrics) {
  * 用户看到的应该是"一张表情"，而不是"一个要下载的文件"。
  */
 @Composable
-fun StickerRow(item: ChatItem.FileItem, metrics: ChatMetrics, onRetry: () -> Unit) {
+fun StickerRow(item: ChatItem.FileItem, metrics: ChatMetrics, selfNick: String = "",
+               onRetry: () -> Unit) {
     val colors = LocalDchatColors.current
 
     Column(
         modifier = Modifier.fillMaxWidth().padding(vertical = metrics.rowGapDp.dp / 3),
-        horizontalAlignment = Alignment.Start,
+        horizontalAlignment = if (item.isOwn(selfNick)) Alignment.End else Alignment.Start,
     ) {
         if (item.fromNick.isNotEmpty()) {
             Text(
@@ -237,23 +243,32 @@ fun StickerRow(item: ChatItem.FileItem, metrics: ChatMetrics, onRetry: () -> Uni
             )
         }
 
-        // 从磁盘读图。用 remember 缓存：每次重组都解码一遍会明显卡顿。
-        // key 里带上 state，这样"下载完成"之后会重新读一次。
-        val bitmap = remember(item.savedPath, item.state) {
-            item.savedPath?.let { path ->
-                runCatching { android.graphics.BitmapFactory.decodeFile(path) }.getOrNull()
-            }
+        // 在后台解码并缩到 1024px 内，避免大照片阻塞界面或占满内存。
+        val bitmapState = produceState<Bitmap?>(null, item.savedPath, item.state) {
+            value = item.savedPath?.let { path -> withContext(Dispatchers.IO) {
+                runCatching {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(path, bounds)
+                    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) null else {
+                        val sample = BitmapFactory.Options().apply { inSampleSize = 1 }
+                        while (maxOf(bounds.outWidth, bounds.outHeight) / sample.inSampleSize > 1024)
+                            sample.inSampleSize *= 2
+                        BitmapFactory.decodeFile(path, sample)
+                    }
+                }.getOrNull()
+            } }
         }
+        val bitmap = bitmapState.value
 
         when {
             bitmap != null -> Image(
                 bitmap = bitmap.asImageBitmap(),
                 contentDescription = item.fileName,
-                // Fit 而不是默认的 FillBounds：贴纸不该被拉变形
+                // 等比缩放，不拉变形；图片比贴纸更大。
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .widthIn(max = metrics.bubbleMaxWidthDp.dp)
-                    .heightIn(max = 180.dp),
+                    .heightIn(max = if (item.isInlineImage) 320.dp else 180.dp),
             )
 
             item.state == FileState.FAILED -> Box(
@@ -263,16 +278,21 @@ fun StickerRow(item: ChatItem.FileItem, metrics: ChatMetrics, onRetry: () -> Uni
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 Text(
-                    text = "贴纸没下下来（${item.note ?: "原因不明"}），点一下重试",
+                    text = "${if (item.isSticker) "贴纸" else "图片"}没下下来（${item.note ?: "原因不明"}），点一下重试",
                     color = colors.error,
                     fontSize = metrics.noticeFontSp.sp,
                 )
             }
 
             else -> Text(
-                text = "贴纸下载中…",
+                text = when (item.state) {
+                    FileState.OFFERED -> "点击下载查看${if (item.isSticker) "贴纸" else "图片"}"
+                    FileState.DONE -> "图片无法预览，点击重新下载"
+                    else -> "图片加载中…"
+                },
                 color = colors.system,
                 fontSize = metrics.noticeFontSp.sp,
+                modifier = Modifier.clickable(onClick = onRetry),
             )
         }
     }
@@ -450,7 +470,7 @@ fun FileCardRow(
         ) {
             Column {
                 Text(
-                    text = item.fileName,
+                    text = "文件",
                     color = colors.text,
                     fontSize = metrics.messageFontSp.sp,
                     fontWeight = FontWeight.Medium,

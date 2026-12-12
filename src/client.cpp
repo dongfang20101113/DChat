@@ -852,6 +852,7 @@ struct BubbleRow {
     bool error = false;
     bool announcement = false;  // 全服公告：更大字、居中、特殊配色
     bool isFile = false;        // 文件卡片（QQ 式：点一下才下载）
+    bool isInlineImage = false;
     std::string nick;
     std::string time;
     std::string text;
@@ -889,8 +890,10 @@ constexpr int kFileCardPadY = 10;
 constexpr int kFileButtonW = 104;
 constexpr int kFileButtonH = 30;
 constexpr int kFileCardRadius = 10;
-constexpr int kFilePreviewSize = 72;   // 缩略图边长
+constexpr int kFilePreviewSize = 100;  // 视频等文件的缩略图
 constexpr int kFileCardHPreview = 100; // 带缩略图时卡片更高
+constexpr int kInlineImageMaxW = 360;
+constexpr int kInlineImageMaxH = 320;
 // 语音气泡：比文件卡片矮一截，宽度也窄（就一个播放键 + 时长）
 constexpr int kVoiceBubbleW = 176;
 constexpr int kVoiceBubbleH = 40;
@@ -955,6 +958,31 @@ std::vector<BubbleRow> LayoutRows(HDC dc, int width, int* contentHeight) {
             }
 
             const int available = width - margin * 2;
+            if (item.preview && dchat::IsImageFile(item.raw)) {
+                BITMAP source{};
+                if (GetObjectW(static_cast<HBITMAP>(item.preview.get()), sizeof(source), &source) &&
+                    source.bmWidth > 0 && source.bmHeight > 0) {
+                    const int imageW = (std::min)(available, kInlineImageMaxW);
+                    const int imageH = (std::min)(kInlineImageMaxH,
+                        (std::max)(120, static_cast<int>(
+                            static_cast<double>(imageW) * source.bmHeight / source.bmWidth)));
+                    const int left = row.own ? width - margin - imageW : margin;
+                    row.isInlineImage = true;
+                    row.bubble = RECT{left, y + headerH, left + imageW,
+                                      y + headerH + imageH};
+                    row.previewRect = row.bubble;
+                    if (item.fileState == 3) {
+                        row.textRect = RECT{left, row.bubble.bottom + 3,
+                                             left + imageW, row.bubble.bottom + 23};
+                        y = row.textRect.bottom + gap;
+                    } else {
+                        y = row.bubble.bottom + gap;
+                    }
+                    row.fileDetail = item.fileNote.empty() ? "下载失败，点击图片重试" : item.fileNote;
+                    rows.push_back(row);
+                    continue;
+                }
+            }
             const int cardW = available < kFileCardMaxW ? available : kFileCardMaxW;
             const bool hasPreview = (item.preview != nullptr);
             const int cardH = hasPreview ? kFileCardHPreview : kFileCardH;
@@ -974,13 +1002,12 @@ std::vector<BubbleRow> LayoutRows(HDC dc, int width, int* contentHeight) {
             row.textRect = RECT{card.left + kFileCardPadX, card.top + kFileCardPadY,
                                 textRight, card.bottom - kFileCardPadY};
             // 明细行：大小 + 上传者 + 当前状态
-            row.fileDetail = dchat::FormatBytes(item.fileSize) + "　来自 " + item.nick;
+            row.fileDetail = dchat::FormatBytes(item.fileSize);
             if (item.fileState == 1) {
-                row.fileDetail = "下载中 " + std::to_string(item.fileProgress) + "%　" +
-                                 dchat::FormatBytes(item.fileSize) + "　来自 " + item.nick;
+                row.fileDetail = "下载中 " + std::to_string(item.fileProgress) + "%";
                 row.fileButton = "下载中";
             } else if (item.fileState == 2) {
-                row.fileDetail = "已保存到 " + item.savedPath;
+                row.fileDetail = dchat::FormatBytes(item.fileSize);
                 row.fileButton = "打开文件夹";
             } else if (item.fileState == 3) {
                 row.fileDetail = item.fileNote.empty() ? "下载失败，点一下重试" : item.fileNote;
@@ -1202,13 +1229,39 @@ void DrawRow(HDC dc, const BubbleRow& row) {
     if (row.isFile) {
         // QQ 式文件卡片：头一行显示发送者，下面是卡片本体 + 右侧按钮
         DrawRowHeader(dc, row);
+        if (row.isInlineImage) {
+            const HBITMAP handle = static_cast<HBITMAP>(row.preview.get());
+            Gdiplus::Bitmap source(handle, nullptr);
+            if (source.GetLastStatus() == Gdiplus::Ok) {
+                const int boxW = row.previewRect.right - row.previewRect.left;
+                const int boxH = row.previewRect.bottom - row.previewRect.top;
+                const int srcW = static_cast<int>(source.GetWidth());
+                const int srcH = static_cast<int>(source.GetHeight());
+                if (srcW > 0 && srcH > 0) {
+                    const double scale = (std::min)(static_cast<double>(boxW) / srcW,
+                                                     static_cast<double>(boxH) / srcH);
+                    const int drawW = (std::max)(1, static_cast<int>(srcW * scale));
+                    const int drawH = (std::max)(1, static_cast<int>(srcH * scale));
+                    Gdiplus::Graphics graphics(dc);
+                    graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+                    graphics.DrawImage(&source, Gdiplus::Rect(
+                        row.previewRect.left + (boxW - drawW) / 2,
+                        row.previewRect.top + (boxH - drawH) / 2, drawW, drawH));
+                }
+            }
+            if (row.fileState == 3) {
+                DrawTextIn(dc, Utf8ToWide(row.fileDetail), row.textRect, ui.fontSmall,
+                           g_palette->error, DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            }
+            return;
+        }
         ui::FillRoundedRect(dc, row.bubble, kFileCardRadius, g_palette->bubbleOther,
                             g_palette->border, 1.0f);
 
         // 文件名（第一行）
         RECT nameRect = row.textRect;
         nameRect.bottom = nameRect.top + 22;
-        DrawTextIn(dc, Utf8ToWide(row.text), nameRect, ui.font, g_palette->text,
+        DrawTextIn(dc, dchat::IsImageFile(row.text) ? L"图片" : L"文件", nameRect, ui.font, g_palette->text,
                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         // 明细（第二行：大小 / 上传者 / 状态）
         RECT detailRect = row.textRect;
@@ -2905,9 +2958,7 @@ void SendFileThread(std::shared_ptr<FileSendJob> job) {
         PostTransfer(true, true, std::string(), "发送失败：连接已断开");
         return;
     }
-    PostTransfer(true, false, std::string(),
-                 "文件已上传：" + job->displayName + "（" + dchat::FormatBytes(job->total) +
-                     "），房间里的成员可以点击下载了");
+    PostTransfer(true, false, std::string(), std::string());
 }
 
 void StartSendFile(const std::wstring& path, const std::string& kind = std::string()) {
@@ -2973,9 +3024,6 @@ void StartSendFile(const std::wstring& path, const std::string& kind = std::stri
     job->id = "f" + std::to_string(GetTickCount64()) + "_" + std::to_string(++g_xferCounter);
     g_sendBusy = true;
     g_sendProgress = displayName + " 0%";
-    ViewAddItem(ItemKind::Notice,
-                "开始发送 " + displayName + "（" + dchat::FormatBytes(job->total) + "）…",
-                dchat::NowTimeString());
     RefreshTransferStatus();
     // 语音：上传线程用完就把它删掉，本地不留（想听自己刚说的那条，
     // 点气泡下载服务器上那一份就行——和 QQ / 微信一样）。

@@ -62,6 +62,11 @@ sealed interface ChatItem {
          */
         val kind: AttachmentKind = AttachmentKind.FILE,
     ) : ChatItem {
+        val isInlineImage: Boolean
+            get() = kind == AttachmentKind.FILE &&
+                fileName.substringAfterLast('.', "").lowercase() in
+                    setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
+
         /** 卡片上的按钮文案，和桌面端一致：下载 → 下载中 N% → 打开文件夹 / 重试。 */
         val buttonLabel: String
             get() = when (state) {
@@ -86,12 +91,13 @@ sealed interface ChatItem {
         /**
          * 该不该自动开始下载？
          *
-         * **贴纸和语音才自动下。普通文件（可能是几百 MB 的视频）绝不能自动下**——
-         * 那会偷偷吃掉用户的流量，而且他可能根本不想要。
+         * 贴纸、语音和不超过 12 MB 的常见图片自动下。其他文件需要用户点击——
+         * 大文件自动下载会消耗流量，也可能占满手机存储。
          * 这条边界的后果不是"功能不好用"，而是用户的流量账单。
          */
         val shouldAutoDownload: Boolean
-            get() = kind != AttachmentKind.FILE && state == FileState.OFFERED
+            get() = state == FileState.OFFERED &&
+                (kind != AttachmentKind.FILE || (isInlineImage && size <= 12L * 1024 * 1024))
     }
 }
 
