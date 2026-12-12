@@ -18,6 +18,28 @@ async function run() {
     page.on('pageerror', e => errors.push(e.message));
     page.on('console', m => {if (m.type() === 'error') errors.push(m.text());});
     await page.goto(base.origin);
+    // Compare the canvas itself so a CSS transform on a still image cannot pass.
+    const sky = () => page.evaluate(() => {
+      const sample = document.createElement('canvas');
+      sample.width = 160; sample.height = 100;
+      sample.getContext('2d').drawImage(document.getElementById('sky'),0,0,160,100);
+      return sample.toDataURL();
+    });
+    const checkMotion = async moving => {
+      await page.waitForTimeout(250);
+      const before = await sky();
+      await page.waitForTimeout(450);
+      assert.equal(before !== await sky(),moving,'unexpected wave motion');
+    };
+    await checkMotion(false);
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    await checkMotion(true);
+    await page.evaluate(() => window.scrollTo({top:document.body.scrollHeight,behavior:'instant'}));
+    await checkMotion(false);
+    await page.evaluate(() => window.scrollTo({top:0,behavior:'instant'}));
+    await checkMotion(true);
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await checkMotion(false);
     for (const width of [320,375,768,1440]) {
       await page.setViewportSize({width,height:800});
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
