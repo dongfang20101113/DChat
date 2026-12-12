@@ -190,6 +190,14 @@ if(NOT WIN32)
     # 群聊/私聊/文件等全部能力，而且协议只在 client_core 里实现一份。
     # 只在这里构建（client_core 依赖 POSIX：voice.cpp 要 fork/exec arecord）。
     add_executable(dchat_webd webd/webd.cpp)
+    option(DCHAT_GITHUB_STAR "Enable GitHub App star support in webd (requires libcurl)" OFF)
+    if(DCHAT_GITHUB_STAR)
+        find_package(CURL REQUIRED)
+        target_sources(dchat_webd PRIVATE webd/github_star.cpp plugins/dsh-bot/bot_json_value.cpp)
+        target_compile_definitions(dchat_webd PRIVATE DCHAT_GITHUB_STAR)
+        target_include_directories(dchat_webd PRIVATE plugins/dsh-bot)
+        target_link_libraries(dchat_webd PRIVATE CURL::libcurl)
+    endif()
     target_link_libraries(dchat_webd PRIVATE dchat_client_core)
     target_include_directories(dchat_webd PRIVATE client_core "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
@@ -462,6 +470,11 @@ if(DCHAT_NODE_EXECUTABLE)
 endif()
 find_program(DCHAT_PYTHON3_EXECUTABLE python3)
 if(DCHAT_PYTHON3_EXECUTABLE AND TARGET dchat_webd)
+    if(DCHAT_GITHUB_STAR)
+        add_test(NAME github_star_integration
+                 COMMAND "${DCHAT_PYTHON3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/github_star.py"
+                         "$<TARGET_FILE:dchat_webd>")
+    endif()
     add_test(NAME webd_route_smoke
              COMMAND "${DCHAT_PYTHON3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/smoke_webd.py"
                      "$<TARGET_FILE:dchat_webd>")
