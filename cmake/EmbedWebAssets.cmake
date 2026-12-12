@@ -2,6 +2,8 @@
 function(dchat_embed_web_assets output)
     set(asset_root "${CMAKE_CURRENT_SOURCE_DIR}/web")
     set(asset_names
+        home/index.html home/page.css home/page.js home/sky.js home/mark.svg
+        shared/markdown.js shared/markdown.css
         shared/tokens.css shared/base.css shared/components.css shared/theme.js shared/auth.js shared/icons.svg
         chat/page.css chat/panel.css chat/avatar.js chat/media-status.js chat/drafts.js chat/send-state.js chat/reconnect.js chat/app.js chat/voice-transcript.js chat/message-search.js chat/markdown-editor.js chat/extra.js
         room-settings/page.css room-settings/page.js
@@ -27,7 +29,11 @@ function(dchat_embed_web_assets output)
         string(SHA256 hash "${body}")
         string(SUBSTRING "${hash}" 0 16 short_hash)
         string(MAKE_C_IDENTIFIER "${name}" symbol)
-        if(name MATCHES "\\.css$")
+        if(name MATCHES "\\.html$")
+            # Page templates are only available through webd's HTML routes.
+            file(APPEND "${output}" "inline constexpr char ${symbol}[] = R\"DCHAT_WEB_ASSET(${body})DCHAT_WEB_ASSET\";\n")
+            continue()
+        elseif(name MATCHES "\\.css$")
             set(mime "text/css; charset=utf-8")
         elseif(name MATCHES "\\.js$")
             set(mime "text/javascript; charset=utf-8")

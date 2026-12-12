@@ -1162,12 +1162,14 @@ void Session::SendLine(const std::string& text) {
 const char* kIndexHtml = R"HTML(<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DChat · Beyond Conversation</title>
+<title>聊天工作台 · DChat</title>
+<link rel="icon" href="/assets/home/mark.svg">
 <script src="/assets/theme.js"></script>
 <link rel="stylesheet" href="/assets/tokens.css">
 <link rel="stylesheet" href="/assets/base.css">
 <link rel="stylesheet" href="/assets/components.css">
 
+<link rel="stylesheet" href="/assets/markdown.css">
 <link rel="stylesheet" href="/assets/chat/page.css"></head><body class="auth-checking">
 <header>
   <button id="menu" title="会话列表" aria-label="打开会话列表" aria-expanded="false" aria-controls="rooms"><svg class="icon"><use href="/assets/icons.svg#i-menu"/></svg></button>
@@ -1181,7 +1183,7 @@ const char* kIndexHtml = R"HTML(<!doctype html>
 <main>
   <nav id="appRail" aria-label="主要导航">
     <button id="profileTrigger" class="rail-mark" aria-label="个人信息与设置" aria-expanded="false" aria-controls="profileMenu" title="个人信息与设置">D</button>
-    <a class="rail-item active" href="/" title="聊天" aria-label="聊天" aria-current="page"><svg class="icon"><use href="/assets/icons.svg#i-chat"/></svg></a>
+    <a class="rail-item active" href="/chat" title="聊天" aria-label="聊天" aria-current="page"><svg class="icon"><use href="/assets/icons.svg#i-chat"/></svg></a>
     <button id="btnPanel" class="rail-item" title="房间与成员" aria-label="房间与成员"><svg class="icon"><use href="/assets/icons.svg#i-grid"/></svg></button>
     <a id="rset" class="rail-item u-inline-3" href="#" title="房间设置" aria-label="房间设置"><svg class="icon"><use href="/assets/icons.svg#i-settings"/></svg></a>
     <a id="botlink" class="rail-item u-inline-4" href="#" title="群机器人" aria-label="群机器人"><svg class="icon"><use href="/assets/icons.svg#i-grid"/></svg></a>
@@ -1274,13 +1276,19 @@ const char* kIndexHtml = R"HTML(<!doctype html>
   <div class="login-theme"><label for="loginThemeMode">外观</label><select id="loginThemeMode"><option value="system">跟随系统</option><option value="dark">深色</option><option value="light">浅色</option></select><input id="loginAccentColor" type="color" aria-label="主题色" title="主题色"></div>
   <div class="other">想装客户端？<a href="/download">下载 Windows / Android / Linux 版</a></div>
 </form></div>
-<meta id="dchatConfig" data-room="__ROOM_ID__" data-upload-mb="__UPLOAD_MB__" data-chat-color="__CHATCOLOR__">
+<dialog id="draftConflict" aria-labelledby="draftTitle">
+  <h2 id="draftTitle">大厅里已有草稿</h2>
+  <p>要把主页内容追加到这份草稿吗？发送前仍可编辑。</p>
+  <form method="dialog"><button class="ghost" value="keep">仅保留原草稿</button><button value="append">追加主页内容</button></form>
+</dialog>
+<meta id="dchatConfig" data-room="__ROOM_ID__" data-upload-mb="__UPLOAD_MB__" data-chat-color="__CHATCOLOR__" data-admin="__ADMIN_ENABLED__">
 <script src="/assets/auth.js"></script>
 <script src="/assets/chat/avatar.js"></script>
 <script src="/assets/chat/media-status.js"></script>
 <script src="/assets/chat/drafts.js"></script>
 <script src="/assets/chat/send-state.js"></script>
 <script src="/assets/chat/reconnect.js"></script>
+<script src="/assets/markdown.js"></script>
 <script src="/assets/chat/app.js"></script>
 <script src="/assets/chat/voice-transcript.js"></script>
 <script src="/assets/chat/message-search.js"></script>
@@ -1399,7 +1407,7 @@ const char* kRoomSettingsHtml = R"HTML(<!doctype html>
 
 <link rel="stylesheet" href="/assets/room-settings/page.css"></head><body class="auth-checking">
 <header>
-  <a id="back" href="/">← 返回聊天</a>
+  <a id="back" href="/chat">← 返回聊天</a>
   <b>房间设置</b>
   <span class="u-inline-1"></span>
   <span id="state" role="status">未连接</span>
@@ -1491,7 +1499,7 @@ const char* kDownloadHtml = R"HTML(<!doctype html>
 <p id="releaseInfo" class="meta" role="status">正在读取发布信息…</p>
 <div id="list" aria-live="polite"></div>
 <section class="foot" aria-label="使用与校验说明">
-  <p>网页版就在这个站里：<a href="/">打开聊天</a></p>
+  <p>网页版就在这个站里：<a href="/chat">打开聊天</a></p>
   <p>下载后可对照 <a href="/dl/SHA256SUMS">SHA256SUMS</a> 校验文件：</p>
   <div class="verify-commands"><code>sha256sum 文件名</code>
     <span>Windows：</span><code>certutil -hashfile 文件名 SHA256</code></div>
@@ -1810,6 +1818,7 @@ std::string FillPage(const char* page, const std::string& roomId) {
         }
     };
     replaceAll("__ROOM_ID__", roomId);
+    replaceAll("__ADMIN_ENABLED__", g_config.adminPort > 0 ? "true" : "false");
     // 上传上限放进页面，页面上的提示文字和前端那道预检才和服务器一致
     replaceAll("__UPLOAD_MB__", std::to_string(WebUploadLimitMb()));
     // 服务器有没有开彩色聊天（chatcolor 规则），页面据此决定渲不渲染色码
@@ -2068,7 +2077,8 @@ void ServeConnection(dchat::sock::Handle handle) {
             reply("400 Bad Request", "text/plain; charset=utf-8", "bad avatar key");
         } else {
             std::ifstream input(std::filesystem::path("avatars") / (key + ".webp"), std::ios::binary);
-            if (!input) reply("404 Not Found", "text/plain; charset=utf-8", "avatar not found");
+            if (!input && path == route + "?optional=1") reply("204 No Content", "image/webp", "");
+            else if (!input) reply("404 Not Found", "text/plain; charset=utf-8", "avatar not found");
             else {
                 const std::string body((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
                 reply("200 OK", "image/webp", body);
@@ -2077,6 +2087,8 @@ void ServeConnection(dchat::sock::Handle handle) {
     } else if (route == "/auth/state" || route == "/auth/session" || route == "/auth/logout") {
         ServeWebAuth(handle, request);
     } else if (route == "/" || route == "/index.html") {
+        reply("200 OK", "text/html; charset=utf-8", FillPage(dchat::web::home_index_html, ""));
+    } else if (route == "/chat" || route == "/chat/") {
         // 也要走一次 FillRoom（房间号填空）：否则页面里留着字面量 "__ROOM_ID__"，
         // 前端会把它当成房间名去 /open，等于每次打开首页都白报一条错。
         reply("200 OK", "text/html; charset=utf-8", FillPage(kIndexHtml, ""));
@@ -2709,7 +2721,7 @@ std::string ErrorPage(int code, const std::string& explanation) {
     return PageHead(std::to_string(code) + " · DChat", "error/page.css") +
         "<body><main class=\"box\"><h1>" + std::to_string(code) + " · " + EscapeHtml(title) +
         "</h1><p>" + EscapeHtml(explanation.empty() ? "请稍后重试。" : explanation) +
-        "</p><p><a href=\"/\">返回聊天</a> · <a href=\"\">重试当前页</a></p>"
+        "</p><p><a href=\"/chat\">返回聊天</a> · <a href=\"\">重试当前页</a></p>"
         "</main></body></html>";
 }
 
