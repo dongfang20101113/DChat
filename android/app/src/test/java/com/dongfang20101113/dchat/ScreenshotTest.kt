@@ -1,6 +1,7 @@
 ﻿package com.dongfang20101113.dchat
 
 import android.graphics.Bitmap
+import android.content.Context
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -10,7 +11,9 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import com.dongfang20101113.dchat.protocol.ServerLine
 import com.dongfang20101113.dchat.protocol.base64Encode
 import com.dongfang20101113.dchat.ui.ChatState
@@ -29,6 +32,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import androidx.test.core.app.ApplicationProvider
 import java.io.File
 
 /**
@@ -60,6 +64,29 @@ class ScreenshotTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test fun draftSurvivesFailedSendAndClearsAfterSuccessfulSocketWrite() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("dchat_drafts", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        var complete: ((Boolean) -> Unit)? = null
+        composeRule.setContent {
+            ChatScreen(
+                state = sampleState("draft-test"),
+                onSend = { _, done -> complete = done },
+                onDownload = {}, onSendFile = {}, onMarkRead = {}, onDisconnect = {},
+            )
+        }
+        composeRule.onNode(hasSetTextAction()).performTextInput("保留草稿")
+        assertTrue(prefs.all.values.contains("保留草稿"))
+        composeRule.onNodeWithContentDescription("发送").performClick()
+        composeRule.runOnIdle { complete?.invoke(false) }
+        assertTrue(prefs.all.values.contains("保留草稿"))
+        composeRule.runOnIdle { complete = null }
+        composeRule.onNodeWithContentDescription("发送").performClick()
+        composeRule.runOnIdle { complete?.invoke(true) }
+        assertTrue(prefs.all.isEmpty())
+    }
 
     private val outDir = File("build/screenshots").apply { mkdirs() }
 
@@ -104,7 +131,7 @@ class ScreenshotTest {
         shoot(name, dark, w, h) {
             ChatScreen(
                 state = state,
-                onSend = {}, onDownload = {}, onSendFile = {}, onMarkRead = {}, onDisconnect = {},
+                onSend = { _, done -> done(true) }, onDownload = {}, onSendFile = {}, onMarkRead = {}, onDisconnect = {},
             )
         }
     }
@@ -179,7 +206,7 @@ class ScreenshotTest {
         shoot("limits-under.png", true, 393, 851) {
             ChatScreen(
                 state = state,
-                onSend = {}, onDownload = {}, onSendFile = {}, onMarkRead = {}, onDisconnect = {},
+                onSend = { _, done -> done(true) }, onDownload = {}, onSendFile = {}, onMarkRead = {}, onDisconnect = {},
                 // 3 行，远没到 200 字符
                 initialDraft = "第一行\n第二行\n第三行",
             )
@@ -193,7 +220,7 @@ class ScreenshotTest {
         shoot("limits-over.png", true, 393, 851) {
             ChatScreen(
                 state = state,
-                onSend = {}, onDownload = {}, onSendFile = {}, onMarkRead = {}, onDisconnect = {},
+                onSend = { _, done -> done(true) }, onDownload = {}, onSendFile = {}, onMarkRead = {}, onDisconnect = {},
                 // 3 行 > 2 行，字符数也超了
                 initialDraft = "第一行内容比较长\n第二行内容也比较长\n第三行",
             )
@@ -213,7 +240,7 @@ class ScreenshotTest {
                 Surface(Modifier.fillMaxSize()) {
                     ChatScreen(
                         state = state,
-                        onSend = {}, onDownload = {}, onSendFile = {},
+                        onSend = { _, done -> done(true) }, onDownload = {}, onSendFile = {},
                         onMarkRead = {}, onDisconnect = {},
                     )
                 }
@@ -280,7 +307,7 @@ class ScreenshotTest {
         shoot("sticker-inline.png", true, 393, 851) {
             ChatScreen(
                 state = state,
-                onSend = {}, onDownload = {}, onSendFile = {}, onMarkRead = {}, onDisconnect = {},
+                onSend = { _, done -> done(true) }, onDownload = {}, onSendFile = {}, onMarkRead = {}, onDisconnect = {},
             )
         }
     }
@@ -327,7 +354,7 @@ class ScreenshotTest {
         shoot("voice-bubbles.png", true, 393, 851) {
             ChatScreen(
                 state = state,
-                onSend = {}, onDownload = {}, onSendFile = {}, onMarkRead = {}, onDisconnect = {},
+                onSend = { _, done -> done(true) }, onDownload = {}, onSendFile = {}, onMarkRead = {}, onDisconnect = {},
             )
         }
     }
@@ -339,7 +366,7 @@ class ScreenshotTest {
         shoot("voice-recording.png", true, 393, 851) {
             ChatScreen(
                 state = state,
-                onSend = {}, onDownload = {}, onSendFile = {}, onMarkRead = {}, onDisconnect = {},
+                onSend = { _, done -> done(true) }, onDownload = {}, onSendFile = {}, onMarkRead = {}, onDisconnect = {},
                 // 正常运行时这几秒来自会话状态；截图里直接给一个值，
                 // 免得为了截一张图去等三秒
                 initialRecordingSeconds = 3,
@@ -371,7 +398,7 @@ class ScreenshotTest {
                 Surface(Modifier.fillMaxSize()) {
                     ChatScreen(
                         state = state,
-                        onSend = {}, onDownload = {}, onSendFile = {},
+                        onSend = { _, done -> done(true) }, onDownload = {}, onSendFile = {},
                         onMarkRead = {}, onDisconnect = {},
                     )
                 }
