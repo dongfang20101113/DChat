@@ -110,13 +110,11 @@
   byId('ask').onclick = () => {
     target.value = 'ai'; syncTarget(); focusIdea();
   };
-  document.querySelectorAll('[data-start],#loginLink').forEach(a => {
-    a.onclick = e => {
-      if (!e.ctrlKey && !e.metaKey && !e.shiftKey && (idea.value.trim() || files.length)) {
-        e.preventDefault(); submit();
-      }
-    };
-  });
+  byId('loginLink').onclick = e => {
+    if (!e.ctrlKey && !e.metaKey && !e.shiftKey && (idea.value.trim() || files.length)) {
+      e.preventDefault(); submit();
+    }
+  };
   sample.oninput = () => show(sample.value, byId('result'));
   sample.oninput();
   byId('useSample').onclick = () => {
