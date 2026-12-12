@@ -449,6 +449,8 @@ if(DCHAT_NODE_EXECUTABLE)
              COMMAND "${DCHAT_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/check-ui.js")
     add_test(NAME web_media_status
              COMMAND "${DCHAT_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/media-status.js")
+    add_test(NAME web_voice_transcript
+             COMMAND "${DCHAT_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/voice-transcript.js")
     add_test(NAME web_markdown_toggle
              COMMAND "${DCHAT_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/markdown-toggle.js")
     add_test(NAME web_room_drafts

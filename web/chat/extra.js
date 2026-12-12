@@ -294,12 +294,13 @@ window.__EXTRA_FRAME__ = function (f) {
       // 网关已经把附件落到本机：语音直接放，其它给下载链接
       if (pendingPlay && f[1] === pendingPlay) {
         fileUrl(f[1]).then((url) => {
-          const audio = new Audio(url);
+          const row = attachmentOfferRows.get(f[1]);
+          const body = row && row.querySelector('.voice-body');
+          const audio = body?.querySelector('audio') || new Audio(url);
+          audio.src = url;
           audio.controls = true;
-          audio.play().catch(() => add('sys', '浏览器拦了自动播放，点播放键即可'));
-          const d = document.createElement('div'); d.className = 'row sys';
-          d.appendChild(audio);
-          document.getElementById('log').appendChild(d);
+          if (body && !audio.parentNode) body.appendChild(audio);
+          audio.play().catch(() => {});
         }).catch(() => add('err', '语音读取失败，请重试'));
         pendingPlay = '';
         return true;
@@ -350,7 +351,6 @@ async function startVoice() {
     voice = {stream, ctx, src, proc, chunks, startedAt: Date.now()};
     q('mic').textContent = '⏹';
     q('mic').style.color = '#ff6b6b';
-    add('sys', '🎤 正在录音…再点一下发送（最多 64 秒）');
     voice.timer = setTimeout(() => stopVoice(), 64000);
   } catch (err) {
     add('err', '录不了音：' + err.message);
@@ -398,7 +398,6 @@ async function stopVoice() {
   let bin = '';
   for (let i = 0; i < whole.length; i++) bin += String.fromCharCode(whole[i]);
   send('VOICE\t' + btoa(bin));
-  add('sys', '🎤 语音已提交（' + Math.round(seconds) + ' 秒，' + whole.length + ' 字节）');
 }
 
 q('mic').addEventListener('click', () => { voice ? stopVoice() : startVoice(); });
