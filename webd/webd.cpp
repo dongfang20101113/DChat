@@ -1282,6 +1282,7 @@ const char* kIndexHtml = R"HTML(<!doctype html>
 <script src="/assets/chat/send-state.js"></script>
 <script src="/assets/chat/reconnect.js"></script>
 <script src="/assets/chat/app.js"></script>
+<script src="/assets/chat/voice-transcript.js"></script>
 <script src="/assets/chat/message-search.js"></script>
 <script src="/assets/chat/markdown-editor.js"></script>
 <!-- ==================== 房间面板 / 语音 / 指令面板 ==================== -->

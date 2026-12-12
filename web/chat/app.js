@@ -179,7 +179,6 @@ function prepareFileLink(a, id, name) {
     e.preventDefault();
     if (fileTickets.has(id)) { downloadFile(id, name); return; }
     pendingFileLinks.set(id, name || id);
-    add('sys', '正在准备附件…');
     send('INPUT\t/get ' + id);
   });
 }
@@ -844,6 +843,7 @@ function appendFileOffer(id, isVoice, text, nick) {
   const body = document.createElement('div');
   body.className = 'body';
   if (isVoice) {
+    body.classList.add('voice-body');
     const a = document.createElement('a');
     a.className = 'filecard';
     a.href = '#';
@@ -860,6 +860,12 @@ function appendFileOffer(id, isVoice, text, nick) {
       send('INPUT\t/get ' + id);
     });
     body.appendChild(a);
+    if (window.DChatVoiceTranscript) {
+      window.DChatVoiceTranscript.attach({id, card:a, body,
+        hasTicket:() => fileTickets.has(id),
+        requestTicket:() => send('INPUT\t/get ' + id),
+        getAudio:() => fetchFileBlob(id)});
+    }
   } else if (isImage) {
     const img = document.createElement('img');
     img.className = 'inline-img';
@@ -977,50 +983,11 @@ function onLoginRejected(text) {
   return true;
 }
 
-// ---- 文件收发进度：整个下载只占一行，原地更新 ----
-let fileProgressRow = null;
-
 /** 从路径里取文件名（网关的落盘路径用 / 分隔，桌面端传来的可能带 \）。 */
 function fileNameOf(path) {
   if (!path) return '';
   const i = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
   return i >= 0 ? path.slice(i + 1) : path;
-}
-
-/**
- * "接收 名字 42%" 这种进度：原地更新同一行，返回 true。
- *
- * 以前每条进度都新加一行 —— 一个 10 MB 的附件就是一百行"接收 xxx 18%"，
- * 把聊天记录冲得看不见（实测截图就是这样）。进度这种东西只需要"现在到哪了"。
- */
-function showFileProgress(text) {
-  const m = /^接收 (.+?) (\d+)%$/.exec(text || '');
-  if (!m) return false;
-  if (!fileProgressRow) {
-    fileProgressRow = document.createElement('div');
-    fileProgressRow.className = 'row sys';
-    appendRow(fileProgressRow);
-  }
-  const follow = nearBottom();
-  fileProgressRow.textContent = '⬇ 正在接收附件… ' + m[2] + '%';
-  if (follow && !replayPending) logEl.scrollTop = logEl.scrollHeight;
-  return true;
-}
-
-/**
- * 下载收尾：把那一行换成结果。返回还需要另外显示的文本（空 = 已经处理完）。
- * 成功时 FILE 帧还会加一条下载链接，所以这里只说"下载完成"。
- */
-function finishFileProgress(text) {
-  if (!fileProgressRow) return '';
-  const row = fileProgressRow;
-  fileProgressRow = null;
-  if (text && text.indexOf('已保存') >= 0) {
-    row.textContent = '✅ 下载完成';
-    return '';
-  }
-  row.remove();
-  return (text && text.indexOf('❌') >= 0) ? text : '';
 }
 
 function connect(host, user, pass, reg) {
@@ -1121,7 +1088,7 @@ function connect(host, user, pass, reg) {
             ? /id=([A-Za-z0-9_-]+)/.exec(notice) : null;
           if (hit) {
             const waiter = uploadWaiters.shift();
-            if (waiter) waiter.fin(hit[1]);
+            if (waiter) waiter.fin({id:hit[1], error:'', retryable:false});
           }
         }
         // 改密码成功：把本机记住的密码换成新的。
@@ -1143,12 +1110,19 @@ function connect(host, user, pass, reg) {
             }
           } catch (e) { /* 隐私模式忽略 */ }
         }
-        add('sys', cleanServerText(f[1]));
+        if (!window.DChatMediaStatus.transferNotice(f[1])) add('sys', cleanServerText(f[1]));
         if ((f[1] || '').includes('以上是历史消息')) finishReplay();
         break;
       }
       case 'ERROR':
         if (backgroundImageFailure(f[1])) break;
+        if (window.DChatVoiceTranscript?.onError(f[1])) break;
+        if (uploadWaiters.length && window.DChatMediaStatus.uploadFailure(f[1])) {
+          const waiter = uploadWaiters.shift();
+          waiter.fin({id:'', error:cleanServerText(f[1]),
+            retryable:window.DChatMediaStatus.retryableUploadFailure(f[1])});
+          break;
+        }
         add('err', cleanServerText(f[1]));
         pendingNewPass = '';
         onLoginRejected(f[1]);  // 登录阶段的拒绝要停掉自动重连（否则无限重试）
@@ -1156,12 +1130,8 @@ function connect(host, user, pass, reg) {
       case 'INFO': {
         const fetching = window.DChatMediaStatus.fetchingId(f[1]);
         if (fetching && imageRequested.has(fetching) && !pendingFileLinks.has(fetching)) break;
-        // 下载进度（"接收 名字 42%"）以前是每条 INFO 加一行 —— 一个 10 MB 的附件
-        // 就是一百行"接收 xxx 18%"，把聊天记录冲得看不见。改成**同一行原地更新**，
-        // 下完就把它换成最终结果。
-        if (showFileProgress(f[1])) break;
-        const finalText = finishFileProgress(f[1]);
-        if (finalText) { add('sys', finalText); break; }
+        // 传输进度属于附件操作，不插入聊天记录。
+        if (window.DChatMediaStatus.transferNotice(f[1])) break;
         add('sys', cleanServerText(f[1]));
         break;
       }
@@ -1173,6 +1143,7 @@ function connect(host, user, pass, reg) {
             if (fileTickets.get(f[1]) === ticket) fileTickets.delete(f[1]);
           }, 9 * 60 * 1000);
         }
+        if (window.DChatVoiceTranscript) window.DChatVoiceTranscript.onFile(f[1]);
         const imageReady = revealImages(f[1]);
         const voiceReady = window.__EXTRA_FRAME__ && window.__EXTRA_FRAME__(f);
         const pending = pendingFileLinks.get(f[1]);
@@ -1181,7 +1152,6 @@ function connect(host, user, pass, reg) {
           downloadFile(f[1], pending);
           break;
         }
-        finishFileProgress('');
         // 这是在等预览图的附件：把图片点亮就收工，别再多插一行下载链接
         //（以前这里无条件插链接，图片那条链路其实一直没等到"文件已就绪"的信号）
         if (imageReady || voiceReady || imageRequested.has(f[1]) ||
@@ -1229,6 +1199,7 @@ function connect(host, user, pass, reg) {
   };
   ws.onclose = () => {
     if (ws !== socket) return;
+    window.DChatVoiceTranscript?.onDisconnect();
     sendState.disconnect();
     ws = null;
     loggedIn = false;
@@ -1243,11 +1214,11 @@ function connect(host, user, pass, reg) {
     for (const url of fileObjectUrls.values()) URL.revokeObjectURL(url);
     fileObjectUrls.clear();
     setComposerEnabled(false); sendEl.disabled = true; pickEl.disabled = true;
-    // 断线时把"等附件号"的等待全部放掉：否则 submit() 会空等 25 秒，
+    // 断线时把"等附件号"的等待全部放掉：否则 submit() 会一直空等，
     // 用户看到的就是"按了发送什么也没发生"。
     while (uploadWaiters.length) {
       const waiter = uploadWaiters.shift();
-      if (waiter) waiter.fin(null);
+      if (waiter) waiter.fin({id:'', error:'连接中断', retryable:false});
     }
     imageBusy = false;
     imageQueue.length = 0;
@@ -1427,11 +1398,12 @@ async function submit() {
       for (const token of tokens) {
         const info = stagedFiles.get(token[1]);
         if (!info) { text = text.replace(token[0], ''); continue; }
-        const id = await uploadStaged(info);
-        if (!id) {
-          add('err', '上传失败：' + info.name + '，这条消息没有发出去');
+        const result = await uploadStagedWithRetry(info);
+        if (!result.id) {
+          add('err', '上传失败：' + info.name + '（' + (result.error || '未收到确认') + '），消息与附件仍在输入框中');
           return;
         }
+        const id = result.id;
         text = text.replace(token[0], '[[file:' + id + '|' + token[2] + ']]');
         const chip = inputEl.querySelector('.chip[data-key="' + token[1] + '"]');
         if (chip) { chip.dataset.id = id; delete chip.dataset.key; }
@@ -1631,29 +1603,51 @@ function stageFile(f) {
   inputEl.appendChild(chip);
   inputEl.appendChild(document.createTextNode('\u00a0'));
   caretToEnd();
-  add('sys', '已放入附件，按发送时才上传');
 }
 
 /** 真正把暂存的附件发给服务器，等它回附件号（id）。 */
 function uploadStaged(info) {
   return new Promise((resolve) => {
     let settled = false;
-    const waiter = { name: info.name, fin: (id) => { if (!settled) { settled = true; resolve(id); } } };
+    const waiter = { name: info.name, fin: (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    } };
     uploadWaiters.push(waiter);
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
       const at = uploadWaiters.indexOf(waiter);
       if (at >= 0) uploadWaiters.splice(at, 1);
-      resolve(null);
-    }, 25000);
+      resolve({id:'', error:'服务器未确认上传', retryable:false});
+    }, 90000);
     const reader = new FileReader();
     reader.onload = () => {
-      send('UPLOAD\t' + info.name + '\t' + (String(reader.result).split(',')[1] || ''));
+      if (settled) return;
+      if (!send('UPLOAD\t' + info.name + '\t' + (String(reader.result).split(',')[1] || ''))) {
+        const at = uploadWaiters.indexOf(waiter);
+        if (at >= 0) uploadWaiters.splice(at, 1);
+        waiter.fin({id:'', error:'连接不可用', retryable:false});
+      }
     };
-    reader.onerror = () => waiter.fin(null);
+    reader.onerror = () => {
+      if (settled) return;
+      const at = uploadWaiters.indexOf(waiter);
+      if (at >= 0) uploadWaiters.splice(at, 1);
+      waiter.fin({id:'', error:'读取文件失败', retryable:true});
+    };
     reader.readAsDataURL(info.file);
   });
+}
+
+async function uploadStagedWithRetry(info) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const result = await uploadStaged(info);
+    if (result.id || !result.retryable || attempt === 2) return result;
+    await new Promise(resolve => setTimeout(resolve, 400 * (attempt + 1)));
+  }
 }
 
 /** 在输入框光标处插入一段文字（附件标记就是这么进去的）。 */
