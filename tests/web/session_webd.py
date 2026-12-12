@@ -126,6 +126,7 @@ def main(server_binary, gateway_binary):
                      (10).to_bytes(4, "little") + b"\0" * 10
             ws.send("AVATAR\t" + base64.b64encode(avatar).decode("ascii"))
             assert request_http(gateway_port, avatar_path)[0] == 404
+            assert request_http(gateway_port, avatar_path + "?optional=1")[0] == 204
             ws.send(f"LOGIN\t{user}\tTest-password-483!\t1")
             ws.until("STATE\t已登录")
             ticket = ws.until("AUTH_TICKET\t").split("\t", 1)[1]

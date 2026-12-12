@@ -65,13 +65,20 @@ def main(binary):
             else:
                 raise AssertionError("webd did not start")
 
-            for path in ("/", "/room/test", "/room/test/settings", "/download", "/bot"):
+            for path in ("/", "/index.html", "/chat", "/room/test", "/room/test/settings", "/download", "/bot"):
                 assert request(port, path)[0] == 200, path
+            home = request(port, "/")[2]
+            assert b'id="idea"' in home and b'__UPLOAD_MB__' not in home
+            assert b'id="loginForm"' in request(port, "/chat")[2]
+            assert b'data-room="test"' in request(port, "/room/test")[2]
+            assert request(port, "/assets/home/index.html")[0] == 404
             assert request(port, "/download/manifest.json")[0] == 200
             assert request(port, "/admin")[0] == 404  # admin listener disabled
             status, headers, body = request(port, "/missing")
             assert status == 404 and "返回聊天".encode() in body
-            for name in ("tokens.css", "theme.js", "icons.svg", "chat/page.css"):
+            for name in ("tokens.css", "theme.js", "icons.svg", "chat/page.css",
+                         "home/page.css", "home/page.js", "home/sky.js", "home/mark.svg",
+                         "markdown.css", "markdown.js"):
                 status, asset_headers, _ = request(port, "/assets/" + name)
                 assert status == 200 and "ETag" in asset_headers, name
                 status, _, body = request(port, "/assets/" + name,

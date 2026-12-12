@@ -130,7 +130,7 @@ async function signOut(broadcast = true) {
     if (broadcast) localStorage.setItem('dchat_logout_epoch', String(Date.now()));
   } catch (_) {}
   if (ws) { ws.onclose = null; ws.close(); ws = null; }
-  fetch('/admin/logout', {method:'POST', keepalive:true}).catch(() => {});
+  if (pageConfig.admin === 'true') fetch('/admin/logout', {method:'POST', keepalive:true}).catch(() => {});
   location.reload();
 }
 document.getElementById('profileLogout').addEventListener('click', () => {
@@ -404,9 +404,14 @@ commandPaletteEl.addEventListener('keydown', (e) => trapDialogFocus(commandPalet
 
 // 浏览器前进/后退：地址变了就跟着切房间
 window.addEventListener('popstate', () => {
+  if (location.pathname === '/' || location.pathname === '/index.html') {
+    location.reload();
+    return;
+  }
   const parts = location.pathname.replace(/^\/+/, '').split('/');
   const id = (parts[0] === 'room' && parts[1]) ? decodeURIComponent(parts[1]) : '';
-  if (id && id !== wantRoom) goRoom(id, false);
+  const next = id || (/^\/chat\/?$/.test(location.pathname) ? 'hall' : '');
+  if (next && next !== wantRoom) goRoom(next, false);
 });
 
 /**
@@ -426,7 +431,7 @@ function tryOpenPending() {
   pendingOpenRoom = '';
   if (!found) {
     add('err', '没有这个会话：' + target + '（你可能不在里面，或 ID 打错了）');
-    if (location.pathname !== '/') history.replaceState({}, '', '/');
+    history.replaceState({}, '', '/chat');
     return;
   }
   add('sys', '正在进入 ' + target + ' …');
@@ -663,86 +668,7 @@ function appendStyledText(host, text) {
   for (const seg of segments) appendTextWithAt(host, seg.text, seg.color);
 }
 
-/** 安全的 Markdown 子集：只创建 DOM 节点，不把用户文本交给 innerHTML。 */
-function appendMarkdownInline(host, text) {
-  const token = /(\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))/g;
-  let last = 0, match;
-  while ((match = token.exec(text))) {
-    if (match.index > last) appendStyledText(host, text.slice(last, match.index));
-    let node;
-    if (match[2]) { node = document.createElement('strong'); appendStyledText(node, match[2]); }
-    else if (match[3]) { node = document.createElement('em'); appendStyledText(node, match[3]); }
-    else if (match[4]) { node = document.createElement('code'); node.className = 'md-inline-code'; node.textContent = match[4]; }
-    else {
-      node = document.createElement('a'); node.className = 'md-link';
-      node.href = match[6]; node.target = '_blank'; node.rel = 'noopener noreferrer';
-      appendStyledText(node, match[5]);
-    }
-    host.appendChild(node);
-    last = token.lastIndex;
-  }
-  if (last < text.length) appendStyledText(host, text.slice(last));
-}
-function appendMarkdownText(host, text) {
-  const lines = text.replace(/\r\n?/g, '\n').split('\n');
-  let code = null, codeLines = [];
-  const finishCode = () => {
-    if (!code) return;
-    const source = codeLines.join('\n');
-    const copy = document.createElement('button');
-    copy.type = 'button'; copy.className = 'ghost md-code-copy'; copy.textContent = '复制';
-    copy.addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText(source); copy.textContent = '已复制';
-        setTimeout(() => { copy.textContent = '复制'; }, 1800);
-      } catch (_) { copy.textContent = '复制失败'; }
-    });
-    const content = document.createElement('code');
-    const tokens = /(\/\/[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:const|let|var|function|return|class|if|else|import|export|def|async|await)\b)/g;
-    let last = 0, match;
-    while ((match = tokens.exec(source))) {
-      if (match.index > last) content.appendChild(document.createTextNode(source.slice(last, match.index)));
-      const span = document.createElement('span');
-      span.className = match[0].startsWith('//') ? 'md-syntax-comment' :
-        /^["']/.test(match[0]) ? 'md-syntax-string' : 'md-syntax-keyword';
-      span.textContent = match[0]; content.appendChild(span); last = tokens.lastIndex;
-    }
-    if (last < source.length) content.appendChild(document.createTextNode(source.slice(last)));
-    code.append(copy, content); host.appendChild(code); code = null;
-  };
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (/^\s*```/.test(line)) {
-      if (code) finishCode();
-      else { code = document.createElement('pre'); code.className = 'md-code'; codeLines = []; }
-      continue;
-    }
-    if (code) { codeLines.push(line); continue; }
-    if (i + 1 < lines.length && /^\s*\|?\s*:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)+\s*\|?\s*$/.test(lines[i + 1])) {
-      const table = document.createElement('table'); table.className = 'md-table';
-      const cells = (row) => row.trim().replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim());
-      const addRow = (row, header) => {
-        const tr = document.createElement('tr');
-        for (const cell of cells(row)) { const td = document.createElement(header ? 'th' : 'td');
-          appendMarkdownInline(td, cell); tr.appendChild(td); }
-        table.appendChild(tr);
-      };
-      addRow(line, true); i++;
-      while (i + 1 < lines.length && /^\s*\|.*\|\s*$/.test(lines[i + 1])) addRow(lines[++i], false);
-      host.appendChild(table); continue;
-    }
-    if (!line.trim()) { const gap = document.createElement('div'); gap.className = 'md-gap'; host.appendChild(gap); continue; }
-    const heading = /^(#{1,3})\s+(.+)$/.exec(line);
-    const quote = /^>\s?(.*)$/.exec(line);
-    const list = /^(\s*)([-*]|\d+\.)\s+(.+)$/.exec(line);
-    const block = document.createElement('div');
-    block.className = heading ? 'md-heading level-' + heading[1].length :
-      quote ? 'md-quote' : list ? 'md-list' : 'md-line';
-    if (list) appendStyledText(block, /^\d/.test(list[2]) ? list[2] + ' ' : '• ');
-    appendMarkdownInline(block, heading ? heading[2] : quote ? quote[1] : list ? list[3] : line);
-    host.appendChild(block);
-  }
-  finishCode();
-}
+const appendMarkdownText = window.DChatMarkdownRenderer(appendStyledText);
 
 /** 把一条消息正文画出来：普通文字 / @高亮 / 行内图片 / 行内文件卡片。 */
 function renderRichBody(host, text) {
@@ -1062,6 +988,7 @@ function connect(host, user, pass, reg) {
         break;
       // op 登录后收到 60 秒一次性票据，交给服务端兑换 HttpOnly Cookie。
       case 'ADMINSTATE':
+        if (pageConfig.admin !== 'true') break;
         if (f[1] === '1' && f[2]) {
           fetch('/admin/session', {
             method: 'POST',
@@ -1180,9 +1107,10 @@ function connect(host, user, pass, reg) {
           document.getElementById('profileName').textContent = window.__MINE__;
           window.DChatAvatar.decorate(profileTriggerEl, window.__MINE__ || '');
           setComposerEnabled(true); sendEl.disabled = !!sendState.current(); pickEl.disabled = false;
+          importHomeDraft();
           const micEl = document.getElementById('mic');
           if (micEl) micEl.disabled = false;
-          inputEl.focus();
+          if (!window.DChatMarkdown?.active()) inputEl.focus();
           // `/房间名` 进来的：登录成功后自动切到那个房间。
           // 断线重连后要再走一遍——服务端那边是个全新会话，房间是空的。
           // 房间列表可能还没到，交给 tryOpenPending 等它
@@ -1569,6 +1497,49 @@ document.getElementById('clearDraft').addEventListener('click', () => {
   else inputEl.focus();
 });
 let stageSeq = 0;
+
+// Only the landing page's explicit navigation carries a draft. Consume it once,
+// after restoring the account's existing hall draft and before sending anything.
+function importHomeDraft() {
+  const incoming = history.state?.homeDraft;
+  if (!incoming || location.pathname !== '/chat' || !window.DChatMarkdown) return;
+  history.replaceState(null, '', '/chat');
+  if (typeof incoming.text !== 'string' || !Array.isArray(incoming.files) ||
+      !Number.isFinite(incoming.time) || Date.now() - incoming.time > 30 * 60 * 1000) {
+    add('err', '主页草稿已过期，请返回主页重新打开。');
+    return;
+  }
+  const previous = window.DChatMarkdown.snapshot();
+  if (previous.plain || previous.markdown) {
+    const dialog = document.getElementById('draftConflict');
+    const owner = draftUser;
+    dialog.addEventListener('close', () => {
+      if (dialog.returnValue === 'append' && draftUser === owner && draftRoom === 'hall')
+        appendHomeDraft(incoming, window.DChatMarkdown.snapshot());
+    }, {once:true});
+    dialog.showModal();
+    return;
+  }
+  appendHomeDraft(incoming, previous);
+}
+
+function appendHomeDraft(incoming, previous) {
+  const files = incoming.files.filter(f => f instanceof File);
+  const existing = [...new Set([previous.plain, previous.markdown].filter(Boolean))].join('\n\n');
+  const mention = incoming.ai && !/^\s*@小d(?:\s|$)/.test(incoming.text)
+    ? (incoming.markdown ? '@小d\n' : '@小d ') : '';
+  const text = [existing, mention + incoming.text].filter(Boolean).join('\n\n');
+  const markdown = !files.length && (previous.active || incoming.markdown);
+  window.DChatMarkdown.restore({active:markdown, view:'split',
+    plain:markdown ? '' : text, markdown:markdown ? text : '',
+    selectionStart:text.length, selectionEnd:text.length});
+  for (const file of files) stageFile(file);
+  saveDraft();
+  if (markdown) document.getElementById('markdownSource').focus();
+  else caretToEnd();
+  if (files.length && incoming.markdown) add('sys', '含附件的草稿在普通输入框中编辑，发送后正文会渲染 Markdown。');
+  if (incoming.ai) add('sys', '当前是公开大厅。发送后群成员可见，AI 仅回复获授权的账号。');
+}
 
 /**
  * 把文件先"放进输入框"（不发送）。图片用 object URL 直接预览 ——

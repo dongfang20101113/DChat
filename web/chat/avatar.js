@@ -7,8 +7,8 @@
   async function load(nick) {
     if (!nick) return null;
     if (!images.has(nick)) {
-      images.set(nick, fetch('/avatar/' + key(nick), {cache:'no-store'}).then(async (response) => {
-        if (!response.ok) return null;
+      images.set(nick, fetch('/avatar/' + key(nick) + '?optional=1', {cache:'no-store'}).then(async (response) => {
+        if (!response.ok || response.status === 204) return null;
         const blob = await response.blob();
         return blob.type === 'image/webp' ? URL.createObjectURL(blob) : null;
       }).catch(() => null));

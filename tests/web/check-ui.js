@@ -22,7 +22,7 @@ function template(source, name) {
 const pages = [
   template(webd,'kIndexHtml'), template(webd,'kRoomSettingsHtml'),
   template(webd,'kDownloadHtml'), template(bot,'kLoginPage'), template(bot,'kUiPage'),
-  template(bot,'kNoManagedRoomsPage')
+  template(bot,'kNoManagedRoomsPage'), read('web/home/index.html')
 ];
 assert(pages[3].includes('data-dchat-theme-select'));
 assert(pages[4].includes('data-dchat-theme-select'));
