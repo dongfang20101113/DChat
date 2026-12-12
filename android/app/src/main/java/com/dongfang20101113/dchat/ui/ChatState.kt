@@ -221,6 +221,17 @@ data class ChatState(
 
     /** 当前正在看的会话。默认大厅：老服务器、还没收到 ROOMLIST 时都用它。 */
     val currentRoomId: String = HALL,
+    val messageSearchRequest: String = "",
+    val messageSearchRoom: String = "",
+    val messageSearchQuery: String = "",
+    val messageSearchSender: String = "",
+    val messageSearchHits: List<com.dongfang20101113.dchat.protocol.MessageSearchLine.Hit> = emptyList(),
+    val messageSearchNextBefore: Long = 0,
+    val messageSearchLoading: Boolean = false,
+    val messageSearchError: String? = null,
+    val messageSearchOpenedSeq: Long = 0,
+    val messageSearchTargetIndex: Int = -1,
+    val messageSearchHistoryReady: Boolean = false,
 
     /**
      * 每个房间的历史已经显示到第几条（`RHIST` 的序号）。
@@ -567,11 +578,16 @@ fun ChatState.reduceRoom(line: RoomLine, selfNick: String): ChatState = when (li
         } else {
             val item = historyItem(line.raw, selfNick)
             val updated = copy(lastHistorySeq = lastHistorySeq + (line.roomId to line.seq))
-            if (item == null) updated else updated.appendToRoom(line.roomId, item, countUnread = false)
+            val result = if (item == null) updated else
+                updated.appendToRoom(line.roomId, item, countUnread = false)
+            if (line.seq == messageSearchOpenedSeq && line.roomId == currentRoomId)
+                result.copy(messageSearchTargetIndex = result.items.lastIndex)
+            else result
         }
     }
 
-    is RoomLine.RoomHistoryEnd -> this
+    is RoomLine.RoomHistoryEnd -> if (line.roomId == currentRoomId && messageSearchOpenedSeq != 0L)
+        copy(messageSearchHistoryReady = true) else this
 
     is RoomLine.RoomMessage -> appendToRoom(
         line.roomId,

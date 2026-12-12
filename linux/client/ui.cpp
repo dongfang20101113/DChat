@@ -82,6 +82,40 @@ void ChatUi::OnOnlineNicks(const std::vector<std::string>& nicks) {
 
 void ChatUi::OnTransferProgress(const std::string& text) { PrintLine(text); }
 
+void ChatUi::OnMessageSearchHit(const ChatSearchHit& hit) {
+    {
+        std::lock_guard<std::mutex> lock(searchMutex_);
+        if (hit.requestId != searchRequestId_ || hit.roomId != searchRoom_) return;
+    }
+    std::string excerpt;
+    for (unsigned char c : hit.text) excerpt.push_back(c < 0x20 || c == 0x7f ? ' ' : c);
+    PrintLine("[搜索 #" + std::to_string(hit.seq) + "] " + hit.sender + " " +
+              hit.time + "  " + excerpt);
+}
+
+void ChatUi::OnMessageSearchEnd(const std::string& requestId,
+                                 unsigned long long nextBefore) {
+    {
+        std::lock_guard<std::mutex> lock(searchMutex_);
+        if (requestId != searchRequestId_) return;
+        searchBefore_ = nextBefore;
+    }
+    PrintLine(nextBefore ? "还有更早结果：/more；定位：/jump <序号>" :
+                           "搜索结束。定位：/jump <序号>");
+}
+
+void ChatUi::OnMessageSearchError(const std::string& requestId, const std::string& reason) {
+    {
+        std::lock_guard<std::mutex> lock(searchMutex_);
+        if (requestId != searchRequestId_) return;
+    }
+    PrintLine(std::string(kAnsiError) + "搜索失败：" + reason + AnsiReset());
+}
+
+void ChatUi::OnHistoryOpened(const std::string& roomId, unsigned long long seq) {
+    PrintLine("已定位到 " + roomId + " 中的消息 #" + std::to_string(seq));
+}
+
 void ChatUi::OnColorSettingChanged(bool enabled, const std::string& rawRest) {
     // rawRest 为空表示是本地开关（/chatcolor）改的，不用重复提示
     if (!rawRest.empty()) {
@@ -136,7 +170,26 @@ void ChatUi::PrintWrapped(const std::string& text) {
 
 void ChatUi::ShowHint() {
     PrintLine("\x1b[1mdchat\x1b[0m 输入内容回车发送，Tab 补全指令与昵称，/help 看帮助，"
-              "/quit 退出。");
+              "/search <内容> 搜消息，/quit 退出。");
+}
+
+bool ChatUi::BeginSearch(const std::string& query, const std::string& sender,
+                         unsigned long long before) {
+    if (!loggedIn_) { PrintLine("登录后才能搜索消息"); return false; }
+    const std::string room = core_->CurrentRoom().empty() ? "hall" : core_->CurrentRoom();
+    std::string requestId;
+    {
+        std::lock_guard<std::mutex> lock(searchMutex_);
+        requestId = "cli" + std::to_string(++searchSerial_);
+        searchRequestId_ = requestId;
+        searchRoom_ = room;
+        searchQuery_ = query;
+        searchSender_ = sender;
+        searchBefore_ = 0;
+    }
+    if (core_->SearchMessages(requestId, room, query, sender, before)) return true;
+    PrintLine("搜索请求未发出，请检查连接和会话状态");
+    return false;
 }
 
 void ChatUi::SendRecordedVoice(const std::string& path) {
@@ -184,6 +237,41 @@ bool ChatUi::HandleTerminalOnlyCommand(const std::string& text) {
     if (name == "/clear") {
         terminal_->Write("\x1b[2J\x1b[H");
         terminal_->RedrawInput(kPrompt, input_, 0);
+        return true;
+    }
+    if (name == "/search" || name == "/searchfrom") {
+        const std::string arg = space == std::string::npos ? "" : text.substr(space + 1);
+        std::string sender, query = arg;
+        if (name == "/searchfrom") {
+            const std::size_t split = arg.find(' ');
+            sender = arg.substr(0, split);
+            query = split == std::string::npos ? "" : arg.substr(split + 1);
+        }
+        if (query.empty()) PrintLine("用法：/search <内容> 或 /searchfrom <昵称> <内容>");
+        else BeginSearch(query, sender, 0);
+        return true;
+    }
+    if (name == "/more") {
+        std::string query, sender;
+        unsigned long long before = 0;
+        {
+            std::lock_guard<std::mutex> lock(searchMutex_);
+            query = searchQuery_; sender = searchSender_; before = searchBefore_;
+        }
+        if (!before || query.empty()) PrintLine("没有更早的搜索结果");
+        else BeginSearch(query, sender, before);
+        return true;
+    }
+    if (name == "/jump") {
+        const std::string arg = space == std::string::npos ? "" : text.substr(space + 1);
+        unsigned long long seq = 0;
+        if (!arg.empty() && arg.find_first_not_of("0123456789") == std::string::npos) {
+            try { seq = std::stoull(arg); } catch (...) {}
+        }
+        std::string room;
+        { std::lock_guard<std::mutex> lock(searchMutex_); room = searchRoom_; }
+        if (!seq || room.empty()) PrintLine("用法：先 /search，再 /jump <结果序号>");
+        else if (!core_->OpenHistoryAt(room, seq)) PrintLine("无法定位，请检查连接状态");
         return true;
     }
     // /voice 和 /send 在登录前拦一下：服务器会直接拒绝（"请先登录后再传文件"），

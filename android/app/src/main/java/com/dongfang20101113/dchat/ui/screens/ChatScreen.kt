@@ -38,10 +38,13 @@ import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -99,6 +102,9 @@ import com.dongfang20101113.dchat.voice.bubbleDurationSeconds
 fun ChatScreen(
     state: ChatState,
     onSend: (String) -> Unit,
+    onSearch: (String, String, Long) -> Unit = { _, _, _ -> },
+    onMoreSearch: () -> Unit = {},
+    onOpenSearchHit: (Long) -> Unit = {},
     onDownload: (String) -> Unit,
     onSendFile: (android.net.Uri) -> Unit,
     onMarkRead: () -> Unit,
@@ -176,6 +182,8 @@ fun ChatScreen(
                     modifier = Modifier.weight(1f),
                     state = state, metrics = metrics,
                     onSend = onSend, onDownload = onDownload,
+                    onSearch = onSearch, onMoreSearch = onMoreSearch,
+                    onOpenSearchHit = onOpenSearchHit,
                     onPickFile = { filePicker.launch(arrayOf("*/*")) },
                     onDisconnect = onDisconnect,
                     initialDraft = initialDraft,
@@ -197,6 +205,8 @@ fun ChatScreen(
                     modifier = Modifier.fillMaxSize(),
                     state = state, metrics = metrics,
                     onSend = onSend, onDownload = onDownload,
+                    onSearch = onSearch, onMoreSearch = onMoreSearch,
+                    onOpenSearchHit = onOpenSearchHit,
                     onPickFile = { filePicker.launch(arrayOf("*/*")) },
                     onDisconnect = onDisconnect,
                     initialDraft = initialDraft,
@@ -227,6 +237,9 @@ private fun ChatPane(
     state: ChatState,
     metrics: ChatMetrics,
     onSend: (String) -> Unit,
+    onSearch: (String, String, Long) -> Unit,
+    onMoreSearch: () -> Unit,
+    onOpenSearchHit: (Long) -> Unit,
     onDownload: (String) -> Unit,
     onPickFile: () -> Unit,
     onDisconnect: () -> Unit,
@@ -244,6 +257,9 @@ private fun ChatPane(
     val colors = LocalDchatColors.current
     var draft by remember { mutableStateOf(initialDraft) }
     var showMembers by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var searchSender by remember { mutableStateOf("") }
     var showColorPicker by remember { mutableStateOf(false) }
 
     // `/chatcolor choose` 会把 state.showColorPicker 翻起来 → 弹取色盘
@@ -287,11 +303,58 @@ private fun ChatPane(
         onColorCodeConsumed()
     }
 
-    // 新消息到达时自动滚到底（只在底部跟随，不打断往上翻历史）
+    if (showSearch) {
+        AlertDialog(
+            onDismissRequest = { showSearch = false },
+            title = { Text("搜索当前会话") },
+            text = {
+                Column {
+                    OutlinedTextField(value = searchQuery, onValueChange = { searchQuery = it },
+                        label = { Text("关键词") }, singleLine = true)
+                    OutlinedTextField(value = searchSender, onValueChange = { searchSender = it },
+                        label = { Text("发送者（可选）") }, singleLine = true)
+                    if (state.messageSearchLoading) Text("搜索中…")
+                    state.messageSearchError?.let { Text(it, color = colors.error) }
+                    LazyColumn(Modifier.height(300.dp)) {
+                        items(state.messageSearchHits, key = { it.seq }) { hit ->
+                            Text(
+                                "${hit.sender} · ${hit.time}\n${hit.excerpt}",
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    onOpenSearchHit(hit.seq)
+                                    showSearch = false
+                                }.padding(vertical = 9.dp),
+                                color = colors.text,
+                            )
+                        }
+                        if (state.messageSearchNextBefore > 0) {
+                            item {
+                                TextButton(onClick = onMoreSearch) { Text("加载更多结果") }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { onSearch(searchQuery, searchSender, 0) },
+                    enabled = searchQuery.isNotBlank() && !state.messageSearchLoading) {
+                    Text("搜索")
+                }
+            },
+            dismissButton = { TextButton(onClick = { showSearch = false }) { Text("关闭") } },
+        )
+    }
+
+    // 只在当前可见底部时跟随，避免新消息打断历史阅读。
     LaunchedEffect(state.items.size) {
         if (state.items.isNotEmpty()) {
-            listState.animateScrollToItem(state.items.lastIndex)
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+            if (lastVisible == null || lastVisible >= state.items.lastIndex - 1)
+                listState.animateScrollToItem(state.items.lastIndex)
         }
+    }
+    LaunchedEffect(state.messageSearchHistoryReady) {
+        if (state.messageSearchHistoryReady && state.messageSearchTargetIndex >= 0)
+            listState.scrollToItem(state.messageSearchTargetIndex)
     }
 
     Column(modifier = modifier) {
@@ -317,8 +380,16 @@ private fun ChatPane(
                 )
             }
             if (!metrics.useTwoPane) {
+                IconButton(onClick = { showSearch = true }) {
+                    Icon(Icons.Filled.Search, contentDescription = "搜索消息", tint = colors.accent)
+                }
                 IconButton(onClick = { showMembers = !showMembers }) {
                     Icon(Icons.Filled.Group, contentDescription = "成员列表", tint = colors.accent)
+                }
+            }
+            if (metrics.useTwoPane) {
+                IconButton(onClick = { showSearch = true }) {
+                    Icon(Icons.Filled.Search, contentDescription = "搜索消息", tint = colors.accent)
                 }
             }
             Text(

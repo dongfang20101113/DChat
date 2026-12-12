@@ -110,6 +110,9 @@ private fun DchatRoot() {
                     ChatScreen(
                         state = state,
                         onSend = DchatSession::sendMessage,
+                        onSearch = DchatSession::searchMessages,
+                        onMoreSearch = DchatSession::moreSearchResults,
+                        onOpenSearchHit = DchatSession::openSearchHit,
                         onDownload = DchatSession::requestDownload,
                         onSendFile = DchatSession::sendFile,
                         onMarkRead = DchatSession::markRead,

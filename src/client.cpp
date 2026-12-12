@@ -136,6 +136,14 @@ struct Item {
 };
 
 std::deque<Item> g_items;
+std::string g_messageSearchRequest;
+std::string g_messageSearchRoom;
+std::string g_messageSearchQuery;
+std::string g_messageSearchSender;
+unsigned long long g_messageSearchNextBefore = 0;
+unsigned long long g_messageSearchSerial = 0;
+unsigned long long g_messageSearchTargetSeq = 0;
+std::size_t g_messageSearchTargetItemIndex = static_cast<std::size_t>(-1);
 int g_scrollTop = 0;
 int g_contentHeight = 0;
 bool g_stickToBottom = true;
@@ -1353,6 +1361,26 @@ void ViewUpdateScrollbar(HWND view) {
     info.nPage = static_cast<UINT>(client.bottom - client.top);
     info.nPos = g_scrollTop;
     SetScrollInfo(view, SB_VERT, &info, TRUE);
+}
+
+void ViewScrollToItem(HWND view, std::size_t itemIndex) {
+    RECT client{};
+    GetClientRect(view, &client);
+    HDC dc = GetDC(view);
+    if (!dc) return;
+    int contentHeight = 0;
+    const auto rows = LayoutRows(dc, client.right - client.left, &contentHeight);
+    ReleaseDC(view, dc);
+    for (const auto& row : rows) {
+        if (row.itemIndex != itemIndex) continue;
+        g_stickToBottom = false;
+        g_contentHeight = contentHeight;
+        g_scrollTop = static_cast<int>(std::max<LONG>(0, row.bubble.top -
+            (client.bottom - client.top) / 3));
+        ViewUpdateScrollbar(view);
+        InvalidateRect(view, nullptr, TRUE);
+        return;
+    }
 }
 
 void DrawView(HWND view, HDC target) {
@@ -6465,6 +6493,56 @@ bool HandleLocalCommand(const std::wstring& text) {
         name = name.substr(0, space);
     }
     for (wchar_t& ch : name) ch = static_cast<wchar_t>(towlower(ch));
+    if (name == L"search" || name == L"searchfrom" || name == L"more" || name == L"jump") {
+        const std::string room = g_currentSession >= 0 &&
+            g_currentSession < static_cast<int>(g_sessions.size()) ?
+            g_sessions[static_cast<std::size_t>(g_currentSession)].id : "hall";
+        std::string query = WideToUtf8(argument);
+        std::string sender;
+        unsigned long long before = 0;
+        if (name == L"jump") {
+            const bool numeric = !query.empty() &&
+                std::all_of(query.begin(), query.end(), [](unsigned char c) { return c >= '0' && c <= '9'; });
+            if (!numeric || room != g_messageSearchRoom || !g_roomsEnabled || !g_authed) {
+                ViewAddItem(ItemKind::Error, "用法：/jump <搜索结果序号>", dchat::NowTimeString());
+            } else {
+                SendRawLine(dchat::BuildLine("MSEARCH_OPEN", room + " " + query));
+            }
+        } else {
+            if (name == L"searchfrom") {
+                const std::size_t split = query.find(' ');
+                if (split != std::string::npos) {
+                    sender = query.substr(0, split);
+                    query = query.substr(split + 1);
+                } else query.clear();
+            } else if (name == L"more") {
+                if (room == g_messageSearchRoom && g_messageSearchNextBefore != 0) {
+                    query = g_messageSearchQuery;
+                    sender = g_messageSearchSender;
+                    before = g_messageSearchNextBefore;
+                } else query.clear();
+            }
+            if (query.empty() || query.size() > 200 || !g_roomsEnabled || !g_authed) {
+                ViewAddItem(ItemKind::Error,
+                    "用法：/search <关键词>；/searchfrom <昵称> <关键词>；/more 下一页",
+                    dchat::NowTimeString());
+            } else {
+                g_messageSearchRequest = "win" + std::to_string(++g_messageSearchSerial);
+                g_messageSearchRoom = room;
+                g_messageSearchQuery = query;
+                g_messageSearchSender = sender;
+                g_messageSearchNextBefore = 0;
+                const std::string args = g_messageSearchRequest + " " + room + " " +
+                    dchat::Base64Encode(query) + " " +
+                    (sender.empty() ? "-" : dchat::Base64Encode(sender)) + " " +
+                    std::to_string(before);
+                SendRawLine(dchat::BuildLine("MSEARCH", args));
+            }
+        }
+        g_inputHistory.Add(WideToUtf8(text));
+        SetWindowTextW(ui.hInput, L"");
+        return true;
+    }
     // 两种拼写都认（用户可能按英式/美式习惯打）
     if (name == L"chatcolor" || name == L"charcolor" || name == L"chatcolour" ||
         name == L"color" || name == L"colour") {
@@ -6481,6 +6559,10 @@ WNDPROC g_oldInputProc = nullptr;
 
 LRESULT CALLBACK InputProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_KEYDOWN) {
+        if (wp == 'F' && (GetKeyState(VK_CONTROL) & 0x8000)) {
+            SetInputText(L"/search ");
+            return 0;
+        }
         if (wp == VK_RETURN) {
             SendCurrentInput();
             return 0;
@@ -7169,7 +7251,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         }
                         if (!seen) {
                             std::size_t offset = fields[0].size() + 1 + fields[1].size() + 1;
-                            if (offset <= raw.rest.size()) RenderChatLine(raw.rest.substr(offset));
+                            if (offset <= raw.rest.size()) {
+                                RenderChatLine(raw.rest.substr(offset));
+                                if (seq == g_messageSearchTargetSeq && !g_items.empty())
+                                    g_messageSearchTargetItemIndex = g_items.size() - 1;
+                            }
                         }
                     }
                     delete payload;
@@ -7177,10 +7263,72 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 if (raw.command == "RHIST_END") {
                     if (ui.hView) {
-                        g_stickToBottom = true;
-                        g_scrollTop = 1 << 30;
-                        InvalidateRect(ui.hView, nullptr, TRUE);
-                        ViewUpdateScrollbar(ui.hView);
+                        if (g_messageSearchTargetItemIndex != static_cast<std::size_t>(-1))
+                            ViewScrollToItem(ui.hView, g_messageSearchTargetItemIndex);
+                        else {
+                            g_stickToBottom = true;
+                            g_scrollTop = 1 << 30;
+                            InvalidateRect(ui.hView, nullptr, TRUE);
+                            ViewUpdateScrollbar(ui.hView);
+                        }
+                    }
+                    g_messageSearchTargetSeq = 0;
+                    g_messageSearchTargetItemIndex = static_cast<std::size_t>(-1);
+                    delete payload;
+                    return 0;
+                }
+                if (raw.command == "MSEARCH_HIT") {
+                    const auto fields = raw.Words();
+                    if (fields.size() >= 6 && fields[0] == g_messageSearchRequest &&
+                        fields[1] == g_messageSearchRoom) {
+                        std::vector<unsigned char> senderBytes, excerptBytes;
+                        if (dchat::Base64Decode(fields[4], &senderBytes) &&
+                            dchat::Base64Decode(fields[5], &excerptBytes)) {
+                            std::string sender(senderBytes.begin(), senderBytes.end());
+                            std::string excerpt(excerptBytes.begin(), excerptBytes.end());
+                            for (char& ch : excerpt) if (static_cast<unsigned char>(ch) < 0x20) ch = ' ';
+                            ViewAddItem(ItemKind::Notice,
+                                "搜索 #" + fields[2] + "  " + sender + "  " + excerpt +
+                                "  （输入 /jump " + fields[2] + " 定位）",
+                                dchat::NowTimeString());
+                        }
+                    }
+                    delete payload;
+                    return 0;
+                }
+                if (raw.command == "MSEARCH_END" || raw.command == "MSEARCH_ERROR") {
+                    const auto fields = raw.Words();
+                    if (fields.size() >= 2 && fields[0] == g_messageSearchRequest) {
+                        if (raw.command == "MSEARCH_END") {
+                            g_messageSearchNextBefore = std::strtoull(fields[1].c_str(), nullptr, 10);
+                            ViewAddItem(ItemKind::Notice,
+                                g_messageSearchNextBefore ? "还有结果：输入 /more 查看下一页" : "搜索结束",
+                                dchat::NowTimeString());
+                        } else {
+                            std::vector<unsigned char> reason;
+                            if (dchat::Base64Decode(fields[1], &reason))
+                                ViewAddItem(ItemKind::Error, std::string(reason.begin(), reason.end()),
+                                            dchat::NowTimeString());
+                        }
+                    }
+                    delete payload;
+                    return 0;
+                }
+                if (raw.command == "MSEARCH_OPENED") {
+                    const auto fields = raw.Words();
+                    if (fields.size() >= 2) {
+                        const int index = FindSession(fields[0]);
+                        if (index >= 0) {
+                            if (index == g_currentSession) {
+                                g_messageSearchTargetSeq = std::strtoull(fields[1].c_str(), nullptr, 10);
+                                g_messageSearchTargetItemIndex = static_cast<std::size_t>(-1);
+                                g_items.clear();
+                                g_sessions[static_cast<std::size_t>(index)].items.clear();
+                                g_sessions[static_cast<std::size_t>(index)].lastHistorySeq = 0;
+                                ViewAddItem(ItemKind::Notice, "已定位到消息 #" + fields[1],
+                                            dchat::NowTimeString());
+                            }
+                        }
                     }
                     delete payload;
                     return 0;

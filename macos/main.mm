@@ -9,6 +9,7 @@
 #import <Cocoa/Cocoa.h>
 
 #include <memory>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -57,9 +58,21 @@ static NSColor* MentionColor(void) { return [NSColor systemOrangeColor]; }
 
     std::unique_ptr<dchat::ChatCore> _core;
     BOOL _loggedIn;
+    NSString* _searchRequestId;
+    NSString* _searchRoom;
+    NSString* _searchQuery;
+    NSString* _searchSender;
+    unsigned long long _searchNextBefore;
+    unsigned long long _searchSerial;
 }
 - (void)showConnectWindow;
 - (void)showChatWindow;
+- (void)appendSearchHit:(NSString*)text requestId:(NSString*)requestId;
+- (void)finishSearch:(NSString*)requestId nextBefore:(unsigned long long)nextBefore;
+- (void)searchError:(NSString*)reason requestId:(NSString*)requestId;
+- (void)clearTranscript;
+- (void)startSearch:(NSString*)query sender:(NSString*)sender before:(unsigned long long)before;
+- (void)onSearchClicked:(id)sender;
 @end
 
 // ---------------------------------------------------------------------------
@@ -147,6 +160,53 @@ public:
         const std::string copy = text;
         dispatch_async(dispatch_get_main_queue(), ^{
           [strong appendSystemText:[NSString stringWithUTF8String:copy.c_str()]];
+        });
+    }
+
+    void OnMessageSearchHit(const dchat::ChatSearchHit& hit) override {
+        DChatWindowController* strong = controller;
+        if (!strong) return;
+        NSString* requestId = [NSString stringWithUTF8String:hit.requestId.c_str()] ?: @"";
+        NSString* sender = [NSString stringWithUTF8String:hit.sender.c_str()] ?: @"";
+        NSString* time = [NSString stringWithUTF8String:hit.time.c_str()] ?: @"";
+        NSString* excerpt = [NSString stringWithUTF8String:hit.text.c_str()] ?: @"";
+        excerpt = [[excerpt stringByReplacingOccurrencesOfString:@"\n" withString:@" "]
+                           stringByReplacingOccurrencesOfString:@"\r" withString:@" "];
+        NSString* line = [NSString stringWithFormat:@"#%llu  %@  %@  %@",
+                          hit.seq, sender, time, excerpt];
+        dispatch_async(dispatch_get_main_queue(), ^{
+          [strong appendSearchHit:line requestId:requestId];
+        });
+    }
+
+    void OnMessageSearchEnd(const std::string& requestId,
+                            unsigned long long nextBefore) override {
+        DChatWindowController* strong = controller;
+        if (!strong) return;
+        NSString* key = [NSString stringWithUTF8String:requestId.c_str()] ?: @"";
+        dispatch_async(dispatch_get_main_queue(), ^{
+          [strong finishSearch:key nextBefore:nextBefore];
+        });
+    }
+
+    void OnMessageSearchError(const std::string& requestId,
+                              const std::string& reason) override {
+        DChatWindowController* strong = controller;
+        if (!strong) return;
+        NSString* key = [NSString stringWithUTF8String:requestId.c_str()] ?: @"";
+        NSString* text = [NSString stringWithUTF8String:reason.c_str()] ?: @"搜索失败";
+        dispatch_async(dispatch_get_main_queue(), ^{
+          [strong searchError:text requestId:key];
+        });
+    }
+
+    void OnHistoryOpened(const std::string& roomId, unsigned long long seq) override {
+        DChatWindowController* strong = controller;
+        if (!strong) return;
+        NSString* room = [NSString stringWithUTF8String:roomId.c_str()] ?: @"";
+        dispatch_async(dispatch_get_main_queue(), ^{
+          [strong clearTranscript];
+          [strong appendSystemText:[NSString stringWithFormat:@"已定位到 %@ 的消息 #%llu", room, seq]];
         });
     }
 
@@ -371,8 +431,15 @@ CocoaDelegate g_delegate;
     send.autoresizingMask = NSViewMinXMargin;
     [content addSubview:send];
 
+    NSButton* search = [NSButton buttonWithTitle:@"搜索消息"
+                                          target:self
+                                          action:@selector(onSearchClicked:)];
+    search.frame = NSMakeRect(790, 4, 105, 26);
+    search.autoresizingMask = NSViewMinXMargin;
+    [content addSubview:search];
+
     // 底部状态栏
-    _statusBar = [self labelWithText:@"正在登录…" frame:NSMakeRect(10, 8, 880, 20)];
+    _statusBar = [self labelWithText:@"正在登录…" frame:NSMakeRect(10, 8, 775, 20)];
     _statusBar.textColor = DimColor();
     _statusBar.font = [NSFont systemFontOfSize:12];
     _statusBar.autoresizingMask = NSViewWidthSizable;
@@ -401,9 +468,87 @@ CocoaDelegate g_delegate;
     if (raw.length == 0) return;
     const std::string text = raw.UTF8String ? std::string(raw.UTF8String) : std::string();
     if (text.empty()) return;
+    if ([raw hasPrefix:@"/search "] || [raw hasPrefix:@"/searchfrom "]) {
+        NSString* query = [raw hasPrefix:@"/search "] ? [raw substringFromIndex:8] : @"";
+        NSString* sender = @"";
+        if ([raw hasPrefix:@"/searchfrom "]) {
+            NSString* arguments = [raw substringFromIndex:12];
+            NSRange split = [arguments rangeOfString:@" "];
+            if (split.location != NSNotFound) {
+                sender = [arguments substringToIndex:split.location];
+                query = [arguments substringFromIndex:split.location + 1];
+            }
+        }
+        if (query.length == 0) [self appendSystemText:@"用法：/search <内容> 或 /searchfrom <昵称> <内容>"];
+        else [self startSearch:query sender:sender before:0];
+        _input.stringValue = @"";
+        return;
+    }
+    if ([raw isEqualToString:@"/more"]) {
+        if (_searchNextBefore && _searchQuery.length)
+            [self startSearch:_searchQuery sender:_searchSender before:_searchNextBefore];
+        else [self appendSystemText:@"没有更早的搜索结果"];
+        _input.stringValue = @"";
+        return;
+    }
+    if ([raw hasPrefix:@"/jump "]) {
+        NSString* number = [raw substringFromIndex:6];
+        NSCharacterSet* nondigit = [[NSCharacterSet decimalDigitCharacterSet] invertedSet];
+        const unsigned long long seq = [number rangeOfCharacterFromSet:nondigit].location == NSNotFound
+            ? strtoull(number.UTF8String, nullptr, 10) : 0;
+        if (!seq || !_searchRoom.length) [self appendSystemText:@"先 /search，再 /jump <结果序号>"];
+        else if (!_core->OpenHistoryAt(_searchRoom.UTF8String, seq))
+            [self appendSystemText:@"无法定位，请检查连接状态"];
+        _input.stringValue = @"";
+        return;
+    }
     _input.stringValue = @"";
     // 逻辑全在 core 里（含本地指令派发），界面只负责把字符串交过去
     _core->SubmitInput(text);
+}
+
+- (void)onSearchClicked:(id)sender {
+    (void)sender;
+    _input.stringValue = @"/search ";
+    [_chatWindow makeFirstResponder:_input];
+}
+
+- (void)startSearch:(NSString*)query sender:(NSString*)sender before:(unsigned long long)before {
+    NSString* room = _core->CurrentRoom().empty() ? @"hall" :
+        [NSString stringWithUTF8String:_core->CurrentRoom().c_str()];
+    NSString* requestId = [NSString stringWithFormat:@"mac%llu", ++_searchSerial];
+    if (!_core->SearchMessages(requestId.UTF8String, room.UTF8String,
+                               query.UTF8String, sender.UTF8String, before)) {
+        [self appendSystemText:@"搜索请求未发出，请检查连接和会话状态"];
+        return;
+    }
+    _searchRequestId = requestId;
+    _searchRoom = room;
+    _searchQuery = query;
+    _searchSender = sender;
+    _searchNextBefore = 0;
+    [self appendSystemText:before ? @"正在查找更早结果…" : @"正在搜索…"];
+}
+
+- (void)appendSearchHit:(NSString*)text requestId:(NSString*)requestId {
+    if (![requestId isEqualToString:_searchRequestId]) return;
+    [self appendSystemText:text];
+}
+
+- (void)finishSearch:(NSString*)requestId nextBefore:(unsigned long long)nextBefore {
+    if (![requestId isEqualToString:_searchRequestId]) return;
+    _searchNextBefore = nextBefore;
+    [self appendSystemText:nextBefore ? @"还有更早结果：/more；定位：/jump <序号>" :
+                                       @"搜索结束。定位：/jump <序号>"];
+}
+
+- (void)searchError:(NSString*)reason requestId:(NSString*)requestId {
+    if (![requestId isEqualToString:_searchRequestId]) return;
+    [self appendSystemText:[@"搜索失败：" stringByAppendingString:reason]];
+}
+
+- (void)clearTranscript {
+    [_transcript.textStorage setAttributedString:[[NSAttributedString alloc] initWithString:@""]];
 }
 
 #pragma mark - 供 C++ 回调调用的界面动作（都在主线程上）

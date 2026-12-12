@@ -6,6 +6,7 @@
 #pragma once
 
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -49,6 +50,11 @@ public:
     void OnTransferProgress(const std::string& text) override;
     void OnColorSettingChanged(bool enabled, const std::string& rawRest) override;
     void OnVoiceCommand(const std::string& arg) override;
+    void OnMessageSearchHit(const ChatSearchHit& hit) override;
+    void OnMessageSearchEnd(const std::string& requestId,
+                            unsigned long long nextBefore) override;
+    void OnMessageSearchError(const std::string& requestId, const std::string& reason) override;
+    void OnHistoryOpened(const std::string& roomId, unsigned long long seq) override;
 
 private:
     void PrintLine(const std::string& text);
@@ -57,6 +63,8 @@ private:
     void SendRecordedVoice(const std::string& path);
     void CompleteInput();
     bool HandleTerminalOnlyCommand(const std::string& text);
+    bool BeginSearch(const std::string& query, const std::string& sender,
+                     unsigned long long before);
 
     Terminal* terminal_ = nullptr;
     std::unique_ptr<ChatCore> core_;
@@ -66,6 +74,13 @@ private:
     // 一句莫名其妙的失败。本地先拦，提示更直白。
     bool loggedIn_ = false;
     bool wantQuit_ = false;
+    std::mutex searchMutex_;
+    std::string searchRequestId_;
+    std::string searchRoom_;
+    std::string searchQuery_;
+    std::string searchSender_;
+    unsigned long long searchBefore_ = 0;
+    unsigned long long searchSerial_ = 0;
 };
 
 }  // namespace dchat
