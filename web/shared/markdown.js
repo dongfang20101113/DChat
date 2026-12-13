@@ -45,13 +45,19 @@ function appendMarkdownText(host, text) {
       span.textContent = match[0]; content.appendChild(span); last = tokens.lastIndex;
     }
     if (last < source.length) content.appendChild(document.createTextNode(source.slice(last)));
-    code.append(copy, content); host.appendChild(code); code = null;
+    code.append(copy, content); host.appendChild(code);
+    if (code.dataset.language === 'html' && host.classList.contains('body') && window.DChatMiniApp)
+      host.appendChild(window.DChatMiniApp.card({source}));
+    code = null;
   };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (/^\s*```/.test(line)) {
       if (code) finishCode();
-      else { code = document.createElement('pre'); code.className = 'md-code'; codeLines = []; }
+      else {
+        code = document.createElement('pre'); code.className = 'md-code'; codeLines = [];
+        if (/^\s*\x60{3}\s*html?\s*$/i.test(line)) code.dataset.language = 'html';
+      }
       continue;
     }
     if (code) { codeLines.push(line); continue; }

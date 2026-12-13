@@ -137,6 +137,7 @@ window.DChatCenter = (() => {
       return;
     }
     if (!target) {
+      window.DChatMiniApp.stop();
       returnFocus = document.activeElement;
       saved = {room:viewRoom(), top:logEl.scrollTop, bottom:nearBottom()};
       document.body.classList.remove('drawer');

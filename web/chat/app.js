@@ -146,13 +146,17 @@ window.addEventListener('storage', (event) => {
 const fileTickets = new Map();
 const pendingFileLinks = new Map();
 const fileObjectUrls = new Map();
-async function fetchFileBlob(id) {
+async function fetchFileBlob(id, options = {}) {
   const ticket = fileTickets.get(id);
   if (!ticket) throw new Error('附件票据已过期，请重新获取');
   const response = await fetch('/file/' + encodeURIComponent(id), {
-    headers: {'X-Dchat-Ticket': ticket}, cache:'no-store'
+    headers: {'X-Dchat-Ticket': ticket}, cache:'no-store', signal:options.signal, redirect:'error'
   });
   if (!response.ok) throw new Error('附件读取失败（HTTP ' + response.status + '）');
+  if (options.limit && Number(response.headers.get('Content-Length')) > options.limit) {
+    await response.body?.cancel();
+    throw new Error('小程序超过 1 MiB，仍可下载文件。');
+  }
   return response.blob();
 }
 async function fileUrl(id) {
@@ -307,6 +311,7 @@ syncRoomLink();
 /** 切到一个房间：改 URL + 更新设置入口 + 真的发 /open。 */
 function goRoom(id, push) {
   if (!id) return;
+  window.DChatMiniApp.stop();
   if (id === currentRoom) {
     if (window.DChatMessageSearch) window.DChatMessageSearch.returnLatest();
     return;
@@ -617,6 +622,10 @@ const appendMarkdownText = window.DChatMarkdownRenderer(appendStyledText);
 function renderRichBody(host, text) {
   host.textContent = '';
   text = text || '';
+  if (window.DChatMiniApp.isDocument(text)) {
+    host.appendChild(window.DChatMiniApp.card({source:text}));
+    return;
+  }
   let last = 0, m;
   FILE_MARK_RE.lastIndex = 0;
   while ((m = FILE_MARK_RE.exec(text))) {
@@ -627,7 +636,9 @@ function renderRichBody(host, text) {
     if (offer) { offer.remove(); attachmentOfferRows.delete(id); }
     let name = id;
     try { if (m[2]) name = decodeURIComponent(m[2]); } catch (e) { name = m[2] || id; }
-    if (IMG_NAME_RE.test(name) || IMG_NAME_RE.test(id)) {
+    if (window.DChatMiniApp.isHtml(name)) {
+      host.appendChild(window.DChatMiniApp.card({id,name}));
+    } else if (IMG_NAME_RE.test(name) || IMG_NAME_RE.test(id)) {
       const img = document.createElement('img');
       img.className = 'inline-img';
       wireImage(img, id);
@@ -697,7 +708,7 @@ function parseOfferText(text) {
  * 整张卡片点一下就下载。
  */
 function appendFileOffer(id, isVoice, text, nick) {
-  if (inlineAttachmentIds.has(id)) return null;
+  if (inlineAttachmentIds.has(id) || attachmentOfferRows.has(id)) return null;
   const info = parseOfferText(text);
   const mine = (window.__MINE__ && nick && nick === window.__MINE__);
   const isImage = !isVoice && /\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(info.name);
@@ -735,6 +746,8 @@ function appendFileOffer(id, isVoice, text, nick) {
         requestTicket:() => send('INPUT\t/get ' + id),
         getAudio:() => fetchFileBlob(id)});
     }
+  } else if (window.DChatMiniApp.isHtml(info.name)) {
+    body.appendChild(window.DChatMiniApp.card({id,name:info.name}));
   } else if (isImage) {
     const img = document.createElement('img');
     img.className = 'inline-img';
@@ -931,6 +944,7 @@ function connect(host, user, pass, reg) {
       case 'ROOMS_END': renderRooms(); window.DChatCenter?.rooms(); break;
       // 切房清屏：网关在 /open 时发这个，避免上一个房间的消息留在屏幕上
       case 'CLEAR':
+        window.DChatMiniApp.stop();
         changeDraftRoom(viewRoom());
         replayPending = true;
         clearTimeout(replayTimer);
@@ -960,21 +974,11 @@ function connect(host, user, pass, reg) {
         }
         break;
       case 'SYS': {
-        // 上传完成时，服务端只会给**上传者自己**发这条提示（附件卡片推给的是房间里
-        // 其他成员），所以这次上传的附件号要在这儿认领，交回给 submit 等的 Promise。
         // 附件过期/服务端清掉了：把等这张图的占位换成一句灰字
-        if (backgroundImageFailure(f[1])) break;
-        if (uploadWaiters.length) {
-          // 两种提示都要认：文件已上传（id=F7），可以 /get F7 下载 和
-          // 📎 文件 xxx (15.7 KB) id=F7 （/get F7 下载）
-          const notice = f[1] || '';
-          const hit = (notice.indexOf('文件') >= 0 || notice.indexOf('附件') >= 0)
-            ? /id=([A-Za-z0-9_-]+)/.exec(notice) : null;
-          if (hit) {
-            const waiter = uploadWaiters.shift();
-            if (waiter) waiter.fin({id:hit[1], error:'', retryable:false});
-          }
-        }
+        if (window.DChatMiniApp.onError(f[1]) || backgroundImageFailure(f[1])) break;
+        // A structured FILEOFFER identifies the uploader. A status string can also
+        // describe somebody else's attachment and must not acknowledge our upload.
+        if (/^📎 .*\bid=[\w-]+\s+（\/get /.test(f[1] || '')) break;
         // 改密码成功：把本机记住的密码换成新的。
         // 不换的话下次自动登录会拿旧密码去登，用户看到的只是「口令不对」，
         // 完全想不到是自己刚才改过密码。没记过新密码（比如在别的客户端改的）
@@ -999,7 +1003,7 @@ function connect(host, user, pass, reg) {
         break;
       }
       case 'ERROR':
-        if (backgroundImageFailure(f[1])) break;
+        if (window.DChatMiniApp.onError(f[1]) || backgroundImageFailure(f[1])) break;
         if (window.DChatVoiceTranscript?.onError(f[1])) break;
         if (uploadWaiters.length && window.DChatMediaStatus.uploadFailure(f[1])) {
           const waiter = uploadWaiters.shift();
@@ -1019,6 +1023,17 @@ function connect(host, user, pass, reg) {
         add('sys', cleanServerText(f[1]));
         break;
       }
+      case 'FILEOFFER': {
+        const [_, id, voice, description, sender] = f;
+        const waiter = uploadWaiters[0];
+        if (waiter && sender === window.__MINE__ && parseOfferText(description).name === waiter.name) {
+          uploadWaiters.shift();
+          waiter.fin({id,error:'',retryable:false});
+          break;
+        }
+        appendFileOffer(id,voice === '1',description || '',sender || '');
+        break;
+      }
       case 'FILE': {
         if (f[3]) {
           fileTickets.set(f[1], f[3]);
@@ -1027,6 +1042,7 @@ function connect(host, user, pass, reg) {
             if (fileTickets.get(f[1]) === ticket) fileTickets.delete(f[1]);
           }, 9 * 60 * 1000);
         }
+        window.DChatMiniApp.onFile(f[1]);
         if (window.DChatVoiceTranscript) window.DChatVoiceTranscript.onFile(f[1]);
         const imageReady = revealImages(f[1]);
         const voiceReady = window.__EXTRA_FRAME__ && window.__EXTRA_FRAME__(f);
@@ -1084,6 +1100,7 @@ function connect(host, user, pass, reg) {
   };
   ws.onclose = () => {
     if (ws !== socket) return;
+    window.DChatMiniApp.stop();
     window.DChatVoiceTranscript?.onDisconnect();
     sendState.disconnect();
     ws = null;
@@ -1522,7 +1539,9 @@ function stageFile(f) {
   chip.dataset.key = key;
   chip.dataset.name = name;
   chip.title = name + '（退格键可以删掉）';
-  if (/^image\//.test(f.type || '') || /\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(name)) {
+  if (window.DChatMiniApp.isHtml(name)) {
+    chip.appendChild(document.createTextNode('HTML 小程序'));
+  } else if (/^image\//.test(f.type || '') || /\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(name)) {
     const img = document.createElement('img');
     img.src = URL.createObjectURL(f);
     img.alt = '';

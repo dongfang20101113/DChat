@@ -272,11 +272,6 @@ window.__EXTRA_FRAME__ = function (f) {
     case 'PENDING_END':
       if (pendingReqs) { renderPending(pendingReqs); pendingReqs = null; }
       break;
-    case 'FILEOFFER': {
-      // 别人发的附件：画成和客户端一样的卡片（图片直接显示、文件点一下就下载）
-      appendFileOffer(f[1], f[2] === '1', f[3] || '', f[4] || '');
-      break;
-    }
     case 'FILE': {
       // 网关已经把附件落到本机：语音直接放，其它给下载链接
       if (pendingPlay && f[1] === pendingPlay) {

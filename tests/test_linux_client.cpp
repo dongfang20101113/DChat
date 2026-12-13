@@ -120,6 +120,11 @@ void TestRooms() {
 
     core.FeedLine("RMSG 10:30 devgroup bob <gradient:#ff0000:#0000ff>彩色文字</gradient>");
     check(!delegate.messages.empty() && delegate.messages.back().hasColor, "群消息渐变触发图形客户端解析");
+    core.FeedLine("RFILE_OFFER 13:00 devgroup alice F12 " +
+                  Base64Encode(std::string("page.html")) + " 100 0 file");
+    check(!delegate.messages.empty() && delegate.messages.back().fileId == "F12" &&
+          delegate.messages.back().nick == "alice", "群附件保留上传者和文件 ID");
+
     core.FeedLine("GHIT devgroup " + devName + " 5 200 approval");
     core.FeedLine("GHIT_END");
     check(core.LastGroupHits().size() == 1, "GHIT 收进一条搜索结果");
