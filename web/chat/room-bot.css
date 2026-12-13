@@ -1,0 +1,23 @@
+:host{display:block;min-width:0;--card:var(--surface);--line:var(--border);--ok:var(--success);--bad:var(--danger)}
+.wrap{padding:0;max-width:none}
+header h1,.theme-inline,#botManageTheme{display:none}
+header{gap:8px}
+header button{margin:0}
+header .badge{max-width:100%;overflow-wrap:anywhere}
+.card{padding:clamp(14px,2vw,22px);border-radius:var(--radius-panel)}
+.card h2{font-size:16px}
+.card p.hint{color:var(--text-secondary);line-height:1.7}
+footer{position:sticky;bottom:0;border:1px solid var(--border);border-radius:var(--radius-card)}
+footer .inner{flex-wrap:wrap}
+#msg{min-width:0;overflow-wrap:anywhere}
+:is(input,button,textarea,select){max-width:100%;min-width:0;font:inherit}
+:is(button,input,select,textarea,a):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:600px){
+  .row{flex-wrap:wrap}
+  .row .name{flex:1 0 100%;min-width:0}
+  .card,header,.row,footer{min-width:0;overflow-wrap:anywhere}
+  input[type=text],input[type=password],input[type=number],textarea,select{width:100%;min-width:0}
+  footer .inner{padding:9px;gap:7px}
+  #msg:not(:empty){flex-basis:100%}
+  .row .tags{min-width:0}
+}

@@ -13,6 +13,7 @@
         <a data-tab="manage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h7v7H3zM14 4h7v4h-7zM3 15h7v5H3zM14 12h7v8h-7z"/></svg><span>房间概览</span><span class="rc-short" aria-hidden="true">概览</span></a>
         <a data-tab="members"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12.5 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 3.5a4 4 0 0 1 0 7.3M18 14a5 5 0 0 1 4 5v2"/></svg><span>会话成员</span><span class="rc-short" aria-hidden="true">成员</span></a>
         <a data-tab="online"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M5 12h4l2-5 3 10 2-5h3"/></svg><span>在线用户</span><span class="rc-short" aria-hidden="true">在线</span></a>
+        <a data-tab="bot"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 7V3H9m0 9v2m6-2v2M4 12H2m20 0h-2"/></svg><span>机器人管理</span><span class="rc-short" aria-hidden="true">机器人</span></a>
         <small>探索</small>
         <a data-tab="find"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 10.5a7 7 0 1 1-14 0 7 7 0 0 1 14 0M16 16l5 5"/></svg><span>搜索群组</span><span class="rc-short" aria-hidden="true">搜索</span></a>
         <a data-tab="create"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M7 12h10m-5-5v10"/></svg><span>创建群组</span><span class="rc-short" aria-hidden="true">建群</span></a>
@@ -75,6 +76,27 @@
         <section id="ptab-members" hidden>
           <div class="rc-card"><div class="rc-line"><h2 id="rcMembersTitle">当前会话</h2><button id="membersGo">刷新</button></div>
             <div id="memberList" aria-live="polite"></div></div>
+        </section>
+        <section id="ptab-bot" hidden>
+          <div class="rc-line"><h2 id="rcBotRoom"></h2><button id="rcBotRetry">重新加载</button></div>
+          <div class="rc-card" id="rcBotGate">
+            <h2>机器人管理</h2>
+            <p id="rcBotStatus" role="status">正在检查管理权限…</p>
+            <form class="rc-form" id="rcBotAuth" hidden>
+              <label for="rcBotNick">管理账号</label>
+              <input id="rcBotNick" autocomplete="username" required>
+              <label for="rcBotPass">密码</label>
+              <input id="rcBotPass" autocomplete="current-password" type="password" required>
+              <button class="primary" type="submit">验证并进入</button>
+            </form>
+            <button id="rcBotExit" hidden>更换管理账号</button>
+          </div>
+          <div id="rcBotMount" hidden></div>
+          <template id="rcBotTemplate">
+            <link rel="stylesheet" href="/assets/bot/manage/page.css">
+            <link rel="stylesheet" href="/assets/chat/room-bot.css">
+            <div class="bot-shell room-mode">__ROOM_BOT_FORM__</div>
+          </template>
         </section>
         <section id="ptab-online" hidden>
           <div class="rc-card"><h2>当前在线</h2><p>选择一位在线用户，开始私聊。</p><div id="onlineList"></div></div>

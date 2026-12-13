@@ -91,11 +91,19 @@ body.center-open #login{z-index:70}
   .rc-bar .rc-line{height:60px}
   #roomCenter input{font-size:16px}
   #roomCenter :is(button,.rc-button){padding-inline:12px;min-height:42px}
-  .rc-side nav{border-bottom:1px solid var(--border);display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:0;padding:6px 0}
+  .rc-side nav{border-bottom:1px solid var(--border);display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:0;padding:6px 0}
   .rc-side a{flex-direction:column;gap:4px;font-size:12px;padding:8px 0;margin:0}
   .rc-side a:focus-visible{outline-offset:-2px}
   .rc-side a span:not(.rc-short){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
   .rc-short{display:block}
+}
+#rcBotRoom{flex:1}
+#rcBotAuth,#rcBotExit{margin-top:16px}
+#rcBotMount{min-width:0}
+@media(max-width:410px){
+  .rc-side nav{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .rc-side a{flex-direction:row;justify-content:center;padding:11px 0}
+  #roomCenter .rc-side a svg{width:16px;height:16px}
 }
 @media(max-width:560px){
   .rc-wrap{width:calc(100% - 28px)}

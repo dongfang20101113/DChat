@@ -130,6 +130,7 @@ async function signOut(broadcast = true) {
   } catch (_) {}
   if (ws) { ws.onclose = null; ws.close(); ws = null; }
   if (pageConfig.admin === 'true') fetch('/admin/logout', {method:'POST', keepalive:true}).catch(() => {});
+  await window.DChatRoomBot?.signOut();
   location.reload();
 }
 document.getElementById('profileLogout').addEventListener('click', () => {
@@ -291,19 +292,14 @@ function appendRow(row, unread = false, own = false) {
   updateUnreadIndicator();
 }
 
-/** 同步「房间设置」和「机器人」入口：没房间就藏起来。 */
+/** 同步「房间设置」入口：没房间就藏起来。 */
 function syncRoomLink() {
   const rset = document.getElementById('rset');
-  const botlink = document.getElementById('botlink');
   if (wantRoom) {
     rset.href = '/room/' + encodeURIComponent(wantRoom) + '/settings';
     rset.style.display = 'flex';
-    // 机器人管理只在群的命名空间下（没有独立的总览页）
-    botlink.href = '/room/' + encodeURIComponent(wantRoom) + '/bot/manage';
-    botlink.style.display = 'flex';
   } else {
     rset.style.display = 'none';
-    botlink.style.display = 'none';
   }
 }
 syncRoomLink();
@@ -362,6 +358,7 @@ function renderCommands() {
   const query = commandInputEl.value.trim().toLocaleLowerCase();
   const actions = [
     {label:'撰写消息', run:() => inputEl.focus()},
+    {label:'机器人管理', run:() => window.DChatCenter.open('bot')},
     {label:'房间中心', run:() => document.getElementById('btnPanel').click()},
     {label:'查看当前会话成员', run:() => document.getElementById('contextToggle').click()},
     {label:'下载客户端', run:() => { location.href = '/download'; }}
