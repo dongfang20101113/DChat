@@ -73,12 +73,18 @@ def main(binary):
             assert b'id="idea"' in home and b'__UPLOAD_MB__' not in home
             assert b'id="loginForm"' in request(port, "/chat")[2]
             assert b'data-room="test"' in request(port, "/room/test")[2]
+            status, _, center = request(port, "/room/test/center?tab=members")
+            assert status == 200 and b'data-room="test"' in center
+            assert b'id="roomCenter"' in center and b'id="rpanel"' not in center
+            assert b'__ROOM_CENTER__' not in center
+            assert request(port, "/room/test/center/extra")[0] == 404
+            assert request(port, "/assets/chat/center.html")[0] == 404
             assert request(port, "/assets/home/index.html")[0] == 404
             assert request(port, "/download/manifest.json")[0] == 200
             assert request(port, "/admin")[0] == 404  # admin listener disabled
             status, headers, body = request(port, "/missing")
             assert status == 404 and "返回聊天".encode() in body
-            for name in ("tokens.css", "theme.js", "icons.svg", "chat/page.css",
+            for name in ("tokens.css", "theme.js", "icons.svg", "chat/page.css", "chat/panel.css", "chat/center.js",
                          "home/page.css", "home/page.js", "home/sky.js", "home/mark.svg",
                          "markdown.css", "markdown.js", "home/star.js"):
                 status, asset_headers, _ = request(port, "/assets/" + name)

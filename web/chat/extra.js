@@ -1,65 +1,4 @@
-// ============================================================================
-// 房间面板 / 语音 / 指令面板
-//
-// 和上面的聊天脚本共用全局作用域（两个 classic script 共享同一个全局词法环境），
-// 所以 send() / add() / currentRoom 能直接用；帧通过上面 switch 的 default
-// 分支转进来（window.__EXTRA_FRAME__）。
-// ============================================================================
-
-let myRole = 'member';   // 我在当前房间的角色（SETTINGS 帧带过来）
-let panelRoom = '';      // 面板针对的房间
-
-function q(id) { return document.getElementById(id); }
-function pickTab(name) {
-  for (const b of document.querySelectorAll('#rpanel .tabs button[data-tab]')) {
-    b.classList.toggle('on', b.dataset.tab === name);
-  }
-  for (const id of ['find', 'create', 'members', 'online', 'account', 'manage', 'cmd']) {
-    q('ptab-' + id).style.display = (id === name) ? 'block' : 'none';
-  }
-  const content = q('ptab-' + name);
-  content.classList.remove('tab-enter');
-  void content.offsetWidth;
-  content.classList.add('tab-enter');
-  if (name === 'online') renderOnline();
-  if (name === 'manage') {
-    const can = (myRole === 'owner' || myRole === 'admin');
-    q('manageTip').textContent = can
-      ? '你是' + (myRole === 'owner' ? '群主' : '管理员') + '，下面的操作都能用。'
-      : '你是普通成员：公告/审核/踢人会被服务器拒绝（改群昵称、退群仍可用）。';
-  }
-}
-function openPanel(tab) {
-  clearTimeout(q('rpanel').closeTimer);
-  q('rpanel').classList.remove('closing');
-  panelReturnFocus = document.activeElement;
-  q('rpanel').classList.add('on');
-  pickTab(tab || 'find');
-  if ((tab || 'find') === 'members') send('MEMBERS');
-  q('rclose').focus();
-}
-let panelReturnFocus = null;
-function closePanel() {
-  if (!q('rpanel').classList.contains('on')) return;
-  if (!q('rpanel').classList.contains('closing'))
-    closeAnimated(q('rpanel'), () => q('rpanel').classList.remove('on'));
-  const target = panelReturnFocus && panelReturnFocus.getClientRects().length ?
-    panelReturnFocus : q('btnPanel');
-  target.focus();
-}
-
-q('btnPanel').addEventListener('click', () => openPanel('manage'));
-q('rclose').addEventListener('click', closePanel);
-q('rpanel').addEventListener('click', (e) => { if (e.target.id === 'rpanel') closePanel(); });
-q('rpanel').addEventListener('keydown', (e) => trapDialogFocus(q('rpanel'), e));
-for (const b of document.querySelectorAll('#rpanel .tabs button[data-tab]')) {
-  b.addEventListener('click', () => {
-    pickTab(b.dataset.tab);
-    if (b.dataset.tab === 'members') send('MEMBERS');
-  });
-}
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePanel(); });
-
+// 房间中心操作和网关帧，与 app.js、center.js 共享聊天连接。
 // ---- 搜索 ----
 q('findGo').addEventListener('click', () => {
   const kw = q('findKw').value.trim();
@@ -67,7 +6,7 @@ q('findGo').addEventListener('click', () => {
   q('findList').innerHTML = '<div class="tip">搜索中…</div>';
   send('FIND\t' + kw);
 });
-q('findKw').addEventListener('keydown', (e) => { if (e.key === 'Enter') q('findGo').click(); });
+q('findKw').addEventListener('keydown', (e) => { if (!e.isComposing && e.key === 'Enter') q('findGo').click(); });
 
 function joinModeText(mode) {
   return mode === 'direct' ? '可直接加入' : mode === 'auto' ? '自动审核' : '需管理员同意';
@@ -96,7 +35,8 @@ function renderHits(rows) {
 // ---- 建群 ----
 q('createGo').addEventListener('click', () => {
   const id = q('newId').value.trim(), name = q('newName').value.trim();
-  if (!id || !name) { add('err', '群 ID 和名称都要填'); return; }
+  if (!id || !name) { add('err', '请填写群 ID 和群名称'); return; }
+  if (!/^[a-z0-9_-]{3,16}$/.test(id)) { add('err', '群 ID 需为 3–16 位小写字母、数字、_ 或 -'); return; }
   send('INPUT\t/create ' + id + ' ' + name);
   add('sys', '正在建群 ' + id + ' …');
   closePanel();
@@ -111,7 +51,7 @@ function renderMembers(rows) {
   box.innerHTML = '';
   context.innerHTML = '';
   if (!rows.length) {
-    box.textContent = '没有成员数据（先进一个群，再点刷新）。';
+    box.textContent = '当前会话暂无成员数据。';
     context.textContent = '当前会话没有成员数据。';
     return;
   }
@@ -130,8 +70,13 @@ function renderMembers(rows) {
     const b = document.createElement('b');
     b.textContent = m.nick + (m.display ? '（' + m.display + '）' : '');
     const s = document.createElement('span'); s.textContent = roleText(m.role);
-    g.append(b, s); row.appendChild(g);
-    if (can && m.role !== 'owner') {
+    g.append(b, s);
+    const face = document.createElement('span'); face.className = 'avatar';
+    window.DChatAvatar.decorate(face, m.nick || '');
+    face.setAttribute('aria-hidden', 'true');
+    row.append(face, g);
+    if (can && m.nick !== window.__MINE__ && m.role !== 'owner' &&
+        (myRole === 'owner' || m.role !== 'admin')) {
       const r = document.createElement('button'); r.className = 'ghost';
       r.textContent = (m.role === 'admin') ? '降为成员' : '设为管理员';
       r.addEventListener('click', () => {
@@ -139,7 +84,8 @@ function renderMembers(rows) {
       });
       const k = document.createElement('button'); k.className = 'warn'; k.textContent = '踢出';
       k.addEventListener('click', () => { if (confirm('把 ' + m.nick + ' 踢出该群？')) send('INPUT\t/gkick ' + m.nick); });
-      row.append(r, k);
+      if (myRole === 'owner') row.appendChild(r);
+      row.appendChild(k);
     }
     box.appendChild(row);
   }
@@ -182,7 +128,7 @@ function renderOnline() {
 // ---- 管理 ----
 q('annGo').addEventListener('click', () => {
   const t = q('annText').value.trim();
-  if (!t) { send('INPUT\t/announce'); return; }
+  if (!t) { add('err', '请输入公告内容'); return; }
   send('INPUT\t/announce ' + t);
   add('sys', '已提交公告');
 });
@@ -206,6 +152,7 @@ q('deleteGo').addEventListener('click', () => {
   send('INPUT\t/delete ' + panelRoom);
 });
 function renderPending(rows) {
+  q('auditGo').textContent = '刷新';
   const box = q('pendingList');
   box.innerHTML = '';
   if (!rows.length) { box.innerHTML = '<div class="tip">没有待审的申请。</div>'; return; }
@@ -215,9 +162,9 @@ function renderPending(rows) {
     const b = document.createElement('b'); b.textContent = nick;
     g.appendChild(b); row.appendChild(g);
     const ok = document.createElement('button'); ok.textContent = '同意';
-    ok.addEventListener('click', () => { send('INPUT\t/ok ' + nick); row.remove(); });
+    ok.addEventListener('click', () => { send('INPUT\t/ok ' + nick); send('AUDIT'); });
     const no = document.createElement('button'); no.className = 'warn'; no.textContent = '拒绝';
-    no.addEventListener('click', () => { send('INPUT\t/no ' + nick); row.remove(); });
+    no.addEventListener('click', () => { send('INPUT\t/no ' + nick); send('AUDIT'); });
     row.append(ok, no);
     box.appendChild(row);
   }
@@ -237,7 +184,8 @@ q('blocksGo').addEventListener('click', () => send('INPUT\t/blocks'));
 // 走 /cp（服务器会校验强度，太短/太简单由服务器拒绝并回 ERROR）。
 // 新密码先记在 pendingNewPass 里；收到「密码已修改」的回执后，才把本机记住的
 // 密码换成新的（见 SYS 分支）。这样自动登录不会拿着旧密码一直失败。
-q('cpGo').addEventListener('click', () => {
+q('rcPassword').addEventListener('submit', event => {
+  event.preventDefault();
   const a = q('cpNew').value, b = q('cpNew2').value;
   if (!a) { add('err', '新密码不能为空'); return; }
   if (a !== b) { add('err', '两次输入不一致'); return; }
@@ -246,7 +194,7 @@ q('cpGo').addEventListener('click', () => {
   send('INPUT\t/cp ' + a);
   q('cpNew').value = '';
   q('cpNew2').value = '';
-  add('sys', '已提交改密码，注意看下面的结果。成功后本机会自动改成新密码。');
+  add('sys', '修改请求已提交，正在等待确认。');
 });
 
 // ---- 收网关推来的结构化列表 ----
@@ -255,9 +203,8 @@ let pendingPlay = '';
 
 window.__EXTRA_FRAME__ = function (f) {
   switch (f[0]) {
-    case 'SETTINGS':
-      panelRoom = f[1] || '';
-      myRole = f[3] || 'member';
+    case 'SETTINGS': case 'SETTING': case 'SETTINGS_END':
+      window.DChatCenter.settings(f);
       break;
     case 'NAMES':
       // NAMES \t <人数> \t <昵称>…

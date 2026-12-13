@@ -42,6 +42,8 @@ std::string Join(const std::vector<dchat::ColorSegment>& segments) {
 class CaptureDelegate : public dchat::ChatCoreDelegate {
 public:
     std::vector<dchat::ChatMessage> messages;
+    int removed = 0;
+    void OnActiveRoomRemoved() override { ++removed; }
     void OnChatMessage(const dchat::ChatMessage& message) override { messages.push_back(message); }
     void OnConnected(bool, const std::string&, const dchat::TrustDecision&) override {}
     void OnLoggedIn(const std::string&) override {}
@@ -161,6 +163,10 @@ void TestRooms() {
         check(third == 1, "重放时新增的那条正常显示（第 3 条）");
     }
 
+    core.FeedLine("RMEMBERS devgroup bob member " + Base64Encode(std::string("新昵称")));
+    check(core.CurrentMembers().size() == 2 && core.CurrentMembers()[1].display == "新昵称",
+          "修改群昵称替换原成员行");
+
     // GDMLINK
     const std::string roomBeforeDm = core.CurrentRoom();
     core.FeedLine("GDMLINK dm-000001 alice");
@@ -176,6 +182,15 @@ void TestRooms() {
     core.FeedLine("RMSG 10:04 dm-000002 bob 第一行\\n第二行");
     check(!delegate.messages.empty() && delegate.messages.back().text == "第一行\n第二行",
           "私聊和群聊的多行正文正确还原");
+
+    core.FeedLine("ROOMLIST hall hall " + hall + " 1 0 member");
+    core.FeedLine("ROOMLIST devgroup group " + devName + " 5 200 admin");
+    check(core.CurrentRoom() == "dm-000002", "完整列表到达前不移除会话");
+    core.FeedLine("ROOMLIST_END");
+    check(core.Rooms().size() == 2 && core.CurrentRoom() == "hall" && delegate.removed == 1,
+          "当前会话被移除后清理旧列表并返回大厅");
+    core.FeedLine("ROOMLIST_END");
+    check(core.Rooms().size() == 2 && delegate.removed == 1, "空列表不能误删已有会话");
 
     // 入群申请：GREQ 有两个来源（GREQS 的逐行回应 + 有人申请时的主动通知），
     // 走的是同一种行，所以必须去重 —— 否则先后到达会让同一个人出现两次

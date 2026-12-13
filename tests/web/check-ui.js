@@ -20,7 +20,7 @@ function template(source, name) {
 }
 
 const pages = [
-  template(webd,'kIndexHtml'), template(webd,'kRoomSettingsHtml'),
+  template(webd,'kIndexHtml').replace('__ROOM_CENTER__', read('web/chat/center.html')), template(webd,'kRoomSettingsHtml'),
   template(webd,'kDownloadHtml'), template(bot,'kLoginPage'), template(bot,'kUiPage'),
   template(bot,'kNoManagedRoomsPage'), read('web/home/index.html')
 ];

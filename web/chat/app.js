@@ -76,8 +76,7 @@ document.addEventListener('click', (e) => {
   if (!profileMenuEl.contains(e.target) && e.target !== profileTriggerEl) closeProfile();
 });
 document.getElementById('profileAccount').addEventListener('click', () => {
-  closeProfile(); document.getElementById('btnPanel').click();
-  document.querySelector('#rpanel .tabs button[data-tab="account"]').click();
+  closeProfile(); window.DChatCenter.open('account');
 });
 document.getElementById('profileAppearance').addEventListener('click', () => {
   closeProfile(); document.getElementById('themeMode').focus();
@@ -230,6 +229,7 @@ window.DChatDrafts = {save:saveDraft, schedule:() => {
 inputEl.addEventListener('input', window.DChatDrafts.schedule);
 window.addEventListener('pagehide', saveDraft);
 function nearBottom() {
+  if (document.body.classList.contains('center-open')) return false;
   return logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 72;
 }
 function scrollToLatest() {
@@ -362,7 +362,7 @@ function renderCommands() {
   const query = commandInputEl.value.trim().toLocaleLowerCase();
   const actions = [
     {label:'撰写消息', run:() => inputEl.focus()},
-    {label:'房间与成员操作', run:() => document.getElementById('btnPanel').click()},
+    {label:'房间中心', run:() => document.getElementById('btnPanel').click()},
     {label:'查看当前会话成员', run:() => document.getElementById('contextToggle').click()},
     {label:'下载客户端', run:() => { location.href = '/download'; }}
   ];
@@ -431,7 +431,10 @@ function tryOpenPending() {
   pendingOpenRoom = '';
   if (!found) {
     add('err', '没有这个会话：' + target + '（你可能不在里面，或 ID 打错了）');
+    wantRoom = currentRoom;
+    syncRoomLink();
     history.replaceState({}, '', '/chat');
+    window.DChatCenter?.sync();
     return;
   }
   add('sys', '正在进入 ' + target + ' …');
@@ -439,6 +442,7 @@ function tryOpenPending() {
 }
 
 function add(kind, text) {
+  window.DChatCenter?.notice(kind, text);
   const d = document.createElement('div');
   d.className = 'row ' + kind;
   d.textContent = text;
@@ -967,11 +971,21 @@ function connect(host, user, pass, reg) {
       case 'SEND_ACK': sendState.ack(f[1]); break;
       case 'SEND_FAIL': sendState.fail(f[1], f.slice(2).join('\t')); break;
       // ---- 左侧会话选择器：网关每秒比对一次，变了才推 ----
-      case 'ROOMS':   roomBuf = []; currentRoom = f[2] || ''; updateUnreadIndicator();
+      case 'ROOMS':
+        // A command such as /dm can change the active conversation without a sidebar click.
+        if (currentRoom && currentRoom === wantRoom && f[2] && f[2] !== currentRoom &&
+            !pendingOpenRoom && !document.body.classList.contains('center-open')) {
+          wantRoom = f[2];
+          history.replaceState({room:wantRoom}, '', '/room/' + encodeURIComponent(wantRoom));
+          syncRoomLink();
+        }
+        roomBuf = [];
+        currentRoom = f[2] || '';
+        updateUnreadIndicator();
         if (loggedIn) changeDraftRoom(viewRoom());
         break;
       case 'ROOM':    roomBuf.push(f); break;
-      case 'ROOMS_END': renderRooms(); break;
+      case 'ROOMS_END': renderRooms(); window.DChatCenter?.rooms(); break;
       // 切房清屏：网关在 /open 时发这个，避免上一个房间的消息留在屏幕上
       case 'CLEAR':
         changeDraftRoom(viewRoom());
@@ -1131,6 +1145,9 @@ function connect(host, user, pass, reg) {
     sendState.disconnect();
     ws = null;
     loggedIn = false;
+    currentRoom = '';
+    roomBuf = [];
+    window.DChatCenter?.offline();
     setState('已断开', false);
     fileTickets.clear();
     imageBusy = false; imageQueue.length = 0; imageRequested.clear();
@@ -1425,6 +1442,7 @@ document.getElementById('menu').addEventListener('click', () => {
   document.getElementById('menu').setAttribute('aria-expanded', document.body.classList.contains('drawer') ? 'true' : 'false');
 });
 document.addEventListener('keydown', (e) => {
+  if (document.body.classList.contains('center-open')) return;
   if (e.key === 'Escape' && !profileMenuEl.hidden) {
     closeProfile(); profileTriggerEl.focus(); return;
   }
