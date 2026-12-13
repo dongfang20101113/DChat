@@ -58,6 +58,7 @@ window.DChatCenter = (() => {
     if (!load) return;
     if (tab === 'members') q('membersGo').click();
     if (tab === 'online') renderOnline();
+    if (tab === 'cmd') window.DChatColorTools?.refresh();
   }
 
   function resetFields() {
@@ -65,6 +66,7 @@ window.DChatCenter = (() => {
     q('auditGo').textContent = '查看申请';
     q('pendingList').replaceChildren();
     q('memberList').replaceChildren();
+    window.DChatColorTools?.reset();
     clearStatus();
   }
   function settings(f) {

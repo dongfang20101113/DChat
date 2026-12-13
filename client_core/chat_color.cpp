@@ -1,4 +1,5 @@
 #include "chat_color.h"
+#include "rgb_gradient.h"
 
 #include <cstdio>
 #include <cstring>
@@ -64,6 +65,17 @@ std::vector<ColorSegment> ParseColorSegments(const std::string& text, std::uint3
 
     for (std::size_t i = 0; i < text.size(); ++i) {
         const char ch = text[i];
+        if (ch == '<') {
+            const auto end = gradient::Read(text, i, maxSpans - spans,
+                [&](const std::string& part, std::uint32_t rgb, bool colored) {
+                    if (!colored) { pending += part; return; }
+                    AppendPlain(&out, pending, current, hasColor);
+                    pending.clear();
+                    AppendPlain(&out, part, rgb, true);
+                    ++spans;
+                });
+            if (end) { i = end - 1; continue; }
+        }
         if (ch != '&') {
             pending.push_back(ch);
             continue;
@@ -80,7 +92,7 @@ std::vector<ColorSegment> ParseColorSegments(const std::string& text, std::uint3
         }
         if (next == '#') {
             // &#rrggbb：要 6 位十六进制，不够就当普通字符
-            if (i + 8 >= text.size()) {
+            if (i + 8 > text.size()) {
                 pending.push_back(ch);
                 continue;
             }

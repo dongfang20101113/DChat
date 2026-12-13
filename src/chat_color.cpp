@@ -1,4 +1,5 @@
 #include "chat_color.h"
+#include "../client_core/rgb_gradient.h"
 
 #include <algorithm>
 #include <cwchar>
@@ -26,6 +27,7 @@ std::size_t MatchColorCode(const std::wstring& text, std::size_t pos, COLORREF* 
     if (text[pos] == L'&') {
         if (pos + 1 >= text.size()) return 0;
         const wchar_t next = text[pos + 1];
+        if (next == L'#' && MatchColorCode(text, pos + 1, color)) return 8;
         if (next == L'&') return 2;  // 转义的 &，颜色不变
         int index = -1;
         if (next >= L'0' && next <= L'9') index = next - L'0';
@@ -79,6 +81,26 @@ std::vector<ColorRun> ParseChatColors(const std::wstring& text, COLORREF default
     COLORREF active = defaultColor;
     bool activeSet = false;
     for (std::size_t i = 0; i < text.size();) {
+        if (text[i] == L'<') {
+            const auto room = runs.size() + (current.text.empty() ? 0 : 1);
+            const auto end = gradient::Read(text, i, room < maxSpans ? maxSpans - room : 0,
+                [&](const std::wstring& part, std::uint32_t rgb, bool colored) {
+                    if (!colored) { current.text += part; return; }
+                    if (!current.text.empty()) { runs.push_back(current); current.text.clear(); }
+                    ColorRun run;
+                    run.text = part;
+                    run.color = RGB((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
+                    run.hasColor = true;
+                    runs.push_back(run);
+                });
+            if (end) { i = end; continue; }
+            if (gradient::Match(text, i, "<gradient:")) {
+                // Do not consume literal hex codes in a malformed tag.
+                do { current.text.push_back(text[i++]); }
+                while (i < text.size() && text[i - 1] != L'>' && text[i] != L'<');
+                continue;
+            }
+        }
         COLORREF found = active;
         const std::size_t length = MatchColorCode(text, i, &found);
         if (length > 0) {
@@ -137,6 +159,7 @@ const std::vector<PaletteSwatch>& ColorPalette() {
 
 std::wstring ChatColorHelpText() {
     std::wstring text = L"彩色文字用法：\n";
+    text += L"  RGB 渐变：<gradient:#ff5577:#55ccff>彩色文字</gradient>（2 至 8 色）\n";
     text += L"  #rrggbb   十六进制色码，例：#ff0000这是红字\n";
     text += L"  &0~&f     快捷色码（16 色），例：&c这是红字\n";
     text += L"  色码之后一直到下一个色码为止，都是那个颜色\n";

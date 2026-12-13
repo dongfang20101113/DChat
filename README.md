@@ -190,7 +190,14 @@ printf '%s\n' "消息" > /var/lib/dchat/.tmp && mv /var/lib/dchat/.tmp /var/lib/
 - 右上角有「彩色聊天」开关（现在在**设置**里）：关掉后所有气泡统一成灰白配色（昵称也不再着色），便于截图或偏好单色的场景
 - **彩色文字代码**（聊天里给文字上色）：`#rrggbb` 或 `&0`~`&f` 快捷码，写在文字前面，
   之后到下一个色码为止都是那个颜色；`&&` 表示一个字面的 `&`
-  - 指令 `/chatcolor`（也认 `/charcolor`、`/chatcolour`，Tab 能补出来）：
+  - **RGB 渐变**：`<gradient:#ff8855:#818cf8:#2dd4bf>不止于对话</gradient>`，支持 2–8 个六位 RGB 色值。
+    渐变作用于同一行的纯文字，结束后恢复外层颜色。不要在标签内部嵌套标签。较长的渐变会合并相邻字符的颜色，保留全部文字。
+    客户端直接解析原文，旧版本可能会显示标签。
+  - **网页版**：在「房间中心 → 快捷指令 → 彩色文字」选择单色或渐变，预览、复制或插入当前普通/Markdown 草稿。
+    在普通聊天框输入 `/chatcolor gradient` 打开渐变编辑器，也可以输入 `/chatcolor gradient #ff8855 #818cf8 你好世界` 预填内容。
+    `/chatcolor choose` 打开单色色板，`/chatcolor help` 查看用法，`/chatcolor on` 和 `/chatcolor off` 控制本页后续消息显示。
+    网页版自定义单色使用 `&#rrggbb`。这些指令只在本地处理，点击「插入聊天」后仍需手动发送。
+  - Windows 指令 `/chatcolor`（也认 `/charcolor`、`/chatcolour`，Tab 能补出来）：
     不带参数或 `help` → 常用色码对照表；`choose` → 弹**取色盘**
   - **取色盘是 Windows 画图那种**：外圈色相环 + 中间的饱和度/明度方块 + 新/原色对比 +
     十六进制输入框 + 一排常用色。选中后把 `#rrggbb` **放进输入框**（不直接发出去），

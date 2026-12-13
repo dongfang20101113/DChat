@@ -1,7 +1,7 @@
 const pageConfig = document.getElementById('dchatConfig').dataset;
 window.DCHAT_ROOM = pageConfig.room;
 const UPLOAD_MB = Number(pageConfig.uploadMb);
-const CHAT_COLOR = pageConfig.chatColor === 'true';
+let CHAT_COLOR = pageConfig.chatColor === 'true';
 const logEl = document.getElementById('log');
 const stateEl = document.getElementById('state');
 const inputEl = document.getElementById('input');
@@ -461,64 +461,6 @@ const IMG_NAME_RE = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
 const inlineAttachmentIds = new Set();
 const attachmentOfferRows = new Map();
 
-/**
- * 彩色文字：和桌面端/安卓端**同一套规则**（client_core/chat_color.cpp）：
- *   `&0`～`&f`         16 个快捷色（大小写都认）
- *   `&#rrggbb`         任意十六进制色
- *   `&&`               一个字面量 &
- * 认不出来的 `&x` 原样保留 —— 不能把用户打的字吃掉。
- */
-const QUICK_COLORS = ['#000000', '#0000aa', '#00aa00', '#00aaaa', '#aa0000', '#aa00aa',
-                      '#aa5500', '#aaaaaa', '#555555', '#5555ff', '#55ff55', '#55ffff',
-                      '#ff5555', '#ff55ff', '#ffff55', '#ffffff'];
-const QUICK_DIGITS = '0123456789abcdef';
-
-/** 把文本按色码切成 [{text, color}]，color 为空表示默认色。 */
-function splitColorSegments(text, maxSpans) {
-  const out = [];
-  let cur = { text: '', color: '' };
-  let spans = 0;
-  const flush = () => {
-    if (cur.text) { out.push(cur); cur = { text: '', color: cur.color }; }
-  };
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch !== '&') { cur.text += ch; continue; }
-    const next = text[i + 1];
-    if (next === undefined) { cur.text += ch; break; }
-    if (next === '&') { cur.text += '&'; i++; continue; }
-    if (next === '#') {
-      const hex = text.substr(i + 2, 6);
-      if (hex.length === 6 && /^[0-9a-fA-F]{6}$/.test(hex)) {
-        // 超过段数上限也要把色码吃掉，只是不再换色 —— 桌面端就是这样
-        //（chat_color.cpp：只停止开新段，剩下的文字一个字都不能丢）
-        if (spans < maxSpans) {
-          flush();
-          cur.color = '#' + hex.toLowerCase();
-          spans++;
-        }
-        i += 7;
-        continue;
-      }
-      cur.text += ch;   // &# 后面不是 6 位十六进制：当普通字符
-      continue;
-    }
-    const idx = QUICK_DIGITS.indexOf(next.toLowerCase());
-    if (idx >= 0) {
-      if (spans < maxSpans) {
-        flush();
-        cur.color = QUICK_COLORS[idx];
-        spans++;
-      }
-      i++;
-      continue;
-    }
-    cur.text += ch;
-  }
-  flush();
-  return out;
-}
-
 /** 正在等 /get 的图片：附件 id -> [img 元素] */
 const imageWaiters = new Map();
 /** 已经发过 /get 的附件 id（同一条消息只请求一次） */
@@ -664,11 +606,11 @@ function appendTextWithAt(host, text, color) {
 
 /** 带颜色的一段文字（服务端关了 chatcolor 就整段原样输出）。 */
 function appendStyledText(host, text) {
-  if (!CHAT_COLOR) {
+  if (!CHAT_COLOR || window.DChatColorTools?.muted()) {
     appendTextWithAt(host, text, '');
     return;
   }
-  const segments = splitColorSegments(text, 64);
+  const segments = window.DChatColor.split(text);
   for (const seg of segments) appendTextWithAt(host, seg.text, seg.color);
 }
 
@@ -959,6 +901,10 @@ function connect(host, user, pass, reg) {
         }).catch(() => add('err', '本次连接正常，但自动登录会话暂未保存'));
         break;
       }
+      case 'CHATCOLOR':
+        CHAT_COLOR = f[1] === '1';
+        window.DChatColorTools?.refresh();
+        break;
       case 'AVATAR_UPDATED':
         window.DChatAvatar.refresh(f[1] || '');
         break;
@@ -1332,6 +1278,7 @@ async function submit() {
   }
   const raw = composerText();
   if (!raw) return;
+  if (window.DChatColorTools.handle(raw)) return;
   if (!loggedIn || !ws || ws.readyState !== WebSocket.OPEN) {
     add('err', '连接不可用，草稿已保留'); saveDraft(); return;
   }

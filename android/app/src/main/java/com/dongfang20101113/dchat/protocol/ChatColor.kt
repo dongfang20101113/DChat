@@ -89,6 +89,21 @@ object ChatColor {
 
         var i = 0
         while (i < text.length) {
+            if (text.startsWith("<gradient:", i)) {
+                val tag = gradientTag.matchAt(text, i)
+                if (tag == null) {
+                    do { current.append(text[i++]) }
+                    while (i < text.length && text[i - 1] != '>' && text[i] != '<')
+                    continue
+                }
+                val body = tag.groupValues[2]
+                if (spans.size + (if (current.isEmpty()) 0 else 1) < maxSpans) {
+                    flush()
+                    gradient(body, tag.groupValues[1], maxSpans - spans.size, spans)
+                } else current.append(body)
+                i = tag.range.last + 1
+                continue
+            }
             val matched = matchCode(text, i)
             if (matched != null) {
                 if (matched.length == 2 && text[i] == '&' && text[i + 1] == '&') {
@@ -115,6 +130,46 @@ object ChatColor {
         return spans
     }
 
+    // Strict inline RGB tags. A tag cannot consume the next tag or a new line.
+    private val gradientTag = Regex("""<gradient:(#[\da-fA-F]{6}(?::#[\da-fA-F]{6}){1,7})>([^<\r\n]+)</gradient>""")
+
+    private fun gradient(body: String, palette: String, budget: Int, spans: MutableList<Span>) {
+        val stops = palette.split(':').map { it.drop(1).toInt(16) }
+        val offsets = ArrayList<Int>()
+        var offset = 0
+        var previous = 0
+        var flag = false
+        while (offset < body.length) {
+            val cp = body.codePointAt(offset)
+            val regional = cp in 0x1f1e6..0x1f1ff
+            if (offset == 0 || (cp != 0x200d && previous != 0x200d && !(regional && flag) &&
+                    cp !in 0x300..0x36f && cp !in 0xfe00..0xfe0f && cp !in 0x1f3fb..0x1f3ff)) {
+                offsets.add(offset)
+            }
+            offset += Character.charCount(cp)
+            flag = regional && !flag
+            previous = cp
+        }
+        val size = offsets.size
+        offsets.add(body.length)
+        val steps = minOf(size, budget, 64)
+        val scale = maxOf(1, steps - 1)
+        for (n in 0 until steps) {
+            val position = n * stops.lastIndex
+            val left = position / scale
+            val weight = position % scale
+            val right = minOf(left + 1, stops.lastIndex)
+            var rgb = 0xff000000.toInt()
+            for (shift in 0..16 step 8) {
+                val a = (stops[left] shr shift) and 255
+                val b = (stops[right] shr shift) and 255
+                val channel = (a * (scale - weight) + b * weight + scale / 2) / scale
+                rgb = rgb or (channel shl shift)
+            }
+            spans.add(Span(body.substring(offsets[n * size / steps], offsets[(n + 1) * size / steps]), Color(rgb), true))
+        }
+    }
+
     private class Match(val length: Int, val color: Color)
 
     /** 从 [pos] 开始认一个色码；认不出来返回 null（那就原样显示）。 */
@@ -124,6 +179,7 @@ object ChatColor {
             '&' -> {
                 if (pos + 1 >= text.length) return null
                 val next = text[pos + 1]
+                if (next == '#') return matchCode(text, pos + 1)?.let { Match(8, it.color) }
                 if (next == '&') return Match(2, Color.Unspecified) // 转义，颜色不变
                 val index = when (next) {
                     in '0'..'9' -> next - '0'
@@ -154,23 +210,8 @@ object ChatColor {
     }
 
     /** 把文字里所有的色码**去掉**，只留可见文字（用于未读提示、通知这类纯文本场合）。 */
-    fun stripCodes(text: String): String {
-        val out = StringBuilder()
-        var i = 0
-        while (i < text.length) {
-            val matched = matchCode(text, i)
-            if (matched != null) {
-                if (matched.length == 2 && text[i] == '&' && text[i + 1] == '&') {
-                    out.append('&')
-                }
-                i += matched.length
-                continue
-            }
-            out.append(text[i])
-            i++
-        }
-        return out.toString()
-    }
+    fun stripCodes(text: String): String =
+        parse(text, Color.Unspecified, enabled = true, maxSpans = 0).joinToString("") { it.text }
 
     /** 把颜色转成 `#rrggbb`（小写，和用户手打的写法一致）。 */
     fun toHex(color: Color): String {
@@ -223,6 +264,7 @@ object ChatColor {
     fun helpText(): String {
         val out = StringBuilder()
         out.append("彩色文字用法：\n")
+        out.append("  RGB 渐变：<gradient:#ff5577:#55ccff>彩色文字</gradient>（2 至 8 色）\n")
         out.append("  #rrggbb   十六进制色码，例：#ff0000这是红字\n")
         out.append("  &0~&f     快捷色码（16 色），例：&c这是红字\n")
         out.append("  色码之后一直到下一个色码为止，都是那个颜色\n")

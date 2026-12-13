@@ -13,6 +13,21 @@ import org.junit.Test
  */
 class ChatColorTest {
 
+    @Test
+    fun gradientRespectsUnicodeLimitsAndOuterColor() {
+        val raw = "&#ff0000前<gradient:#000000:#ffffff>中👩‍💻文</gradient>后"
+        val spans = ChatColor.parse(raw, default, true)
+        assertEquals("前中👩‍💻文后", join(spans))
+        assertEquals(5, spans.size)
+        assertEquals(Color(0xff808080), spans[2].color)
+        assertEquals(Color(0xffff0000), spans.last().color)
+        assertEquals(join(spans), ChatColor.stripCodes(raw))
+        assertEquals(join(spans), join(ChatColor.parse(raw, default, true, 1)))
+        assertEquals(raw, join(ChatColor.parse(raw, default, false)))
+        val bad = "<gradient:#123456:#bad>text</gradient>"
+        assertEquals(bad, ChatColor.stripCodes(bad))
+    }
+
     private val default = Color(0xFF123456)
     private fun join(spans: List<ChatColor.Span>) = spans.joinToString("") { it.text }
 
