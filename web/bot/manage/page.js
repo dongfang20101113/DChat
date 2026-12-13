@@ -1,21 +1,18 @@
-(function () {
-  var config = document.getElementById('botConfig');
-  window.__ROOM__ = config ? config.dataset.room : '';
-  window.__PAGE__ = config ? config.dataset.page : '';
-  if (config) {
-    document.documentElement.classList.add('room-mode');
-    if (window.__PAGE__ === 'manage') document.documentElement.classList.add('room-manage');
-    if (config.dataset.admin === 'true') document.documentElement.classList.add('room-admin');
-  }
+// The standalone bot page and the room center share the same controls and API.
+window.DChatMountBot = function (root, roomId, pageName, embedded) {
   var state = null, dirty = false;
-  var el = function (id) { return document.getElementById(id); };
+  var el = function (id) { return root.getElementById(id); };
   function api(path, body) {
     // 单群页挂在 /room/<群>/bot 上（经网关转发），相对路径会解析成 /room/<群>/api/...，
     // 所以这种情况下一律走 /bot/ 前缀 —— 网关认得它。
-    var base = window.__ROOM__ ? '/bot/' : '';
+    var base = roomId ? '/bot/' : '';
     var opt = { method: body ? 'POST' : 'GET', headers: { 'X-Dchat-Bot': '1' } };
     if (body) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
-    return fetch(base + path, opt).then(function (r) { return r.json(); });
+    if (embedded) opt.signal = embedded.signal;
+    return fetch(base + path, opt).then(function (r) {
+      if (embedded && r.status === 401) embedded.expired();
+      return r.json();
+    });
   }
   function setMsg(text, cls) {    var m = el('msg'); m.textContent = text || ''; m.className = cls || '';
   }
@@ -44,36 +41,36 @@
 
     // 单群的两页（/room/<群>/bot/manage 与 …/api-key）。
     // 没有独立的"总览页"了：全局设置只在 manage 页、且只有能管所有群的人看得到。
-    if (window.__ROOM__) {
-      var isApiKeyPage = window.__PAGE__ === 'apikey';
+    if (roomId) {
+      var isApiKeyPage = pageName === 'apikey';
       var canAll = !!state.canManageAll;
       // 默认 API Key 和"每个群一行"的多行输入都不在这两页出现：
       // 单群的 key 走 api-key 页那个单独的输入框。
       ['rowApiKey', 'rowRoomKey'].forEach(function (id) {
-        var node = document.getElementById(id);
+        var node = root.getElementById(id);
         if (node) node.style.display = 'none';
       });
       // api-key 页只要 key；manage 页把「用哪个大脑 / 接口地址 / 模型」留给
       // 能管所有群的人（整张卡片本身已经被 CSS 按 room-admin 藏好了）。
       if (isApiKeyPage) {
         ['rowBrainType', 'rowApiUrl', 'rowApiModel'].forEach(function (id) {
-          var node = document.getElementById(id);
+          var node = root.getElementById(id);
           if (node) node.style.display = 'none';
         });
       }
-      var single = document.getElementById('rowSingleRoomKey');
-      var nav = document.getElementById('cardRoomNav');
-      var h2 = document.querySelector('#cardBrain h2');
+      var single = root.getElementById('rowSingleRoomKey');
+      var nav = root.getElementById('cardRoomNav');
+      var h2 = root.querySelector('#cardBrain h2');
       if (isApiKeyPage) {
         // api-key 页：只有"本群的 key"一个输入框（群由地址决定，不让手写群名）
         ['cardRooms', 'cardReply', 'cardTrigger', 'cardLocal', 'cardTyping', 'cardRoomManage']
           .forEach(function (id) {
-            var node = document.getElementById(id);
+            var node = root.getElementById(id);
             if (node) node.style.display = 'none';
           });
         if (single) single.style.display = 'flex';
         if (nav) nav.style.display = 'none';
-        var singleLabel = document.getElementById('singleRoomKeyLabel');
+        var singleLabel = root.getElementById('singleRoomKeyLabel');
         if (singleLabel) {
           singleLabel.innerHTML = '本群 API Key（只写：留空=不改，填 <code>-</code> 清空）';
         }
@@ -83,28 +80,28 @@
         // room-admin 类名先藏好了，这里只补 JS 侧的收尾）。
         if (single) single.style.display = 'none';
         if (nav) nav.style.display = 'block';
-        var link = document.getElementById('toApiKey');
-        if (link) link.href = '/room/' + encodeURIComponent(window.__ROOM__) + '/bot/api-key';
+        var link = root.getElementById('toApiKey');
+        if (link) link.href = '/room/' + encodeURIComponent(roomId) + '/bot/api-key';
         if (!canAll) {
           ['cardRooms', 'cardReply', 'cardTrigger', 'cardLocal', 'cardTyping', 'cardBrain']
             .forEach(function (id) {
-              var node = document.getElementById(id);
+              var node = root.getElementById(id);
               if (node) node.style.display = 'none';
             });
-          var sv = document.getElementById('save');
+          var sv = root.getElementById('save');
           if (sv) sv.style.display = 'none';
-          var rl = document.getElementById('reload');
+          var rl = root.getElementById('reload');
           if (rl) rl.style.display = 'none';
         } else {
-          var brainCard = document.getElementById('cardBrain');
+          var brainCard = root.getElementById('cardBrain');
           if (brainCard) brainCard.style.display = '';
         }
       }
       // 头部返回链接：api-key 页返回本群 manage；manage 页没有上一层了（总览页已删）
-      var back = document.getElementById('backAll');
+      var back = root.getElementById('backAll');
       if (back) {
         if (isApiKeyPage) {
-          back.href = '/room/' + encodeURIComponent(window.__ROOM__) + '/bot/manage';
+          back.href = '/room/' + encodeURIComponent(roomId) + '/bot/manage';
           back.textContent = '← 群管理';
           back.style.display = 'inline';
         } else {
@@ -115,17 +112,17 @@
       // 只管理某些群的人打开总览：全局设置他也改不了，藏掉，只留"群管理"和日志
       ['cardRooms', 'cardReply', 'cardTrigger', 'cardLocal', 'cardTyping', 'cardBrain']
         .forEach(function (id) {
-          var node = document.getElementById(id);
+          var node = root.getElementById(id);
           if (node) node.style.display = 'none';
         });
-      var saveBtn = document.getElementById('save');
+      var saveBtn = root.getElementById('save');
       if (saveBtn) saveBtn.style.display = 'none';
-      var reloadBtn = document.getElementById('reload');
+      var reloadBtn = root.getElementById('reload');
       if (reloadBtn) reloadBtn.style.display = 'none';
     }
 
     // 群管理入口：管理员看到所有群，群主/群管理员只看到自己那几个
-    var linksHost = document.getElementById('roomLinks');
+    var linksHost = root.getElementById('roomLinks');
     if (linksHost) {
       linksHost.innerHTML = '';
       var canAll = !!state.canManageAll;
@@ -178,7 +175,7 @@
     });
     if (!state.known.length) rooms.innerHTML = '<p class="muted">还没加入任何群。下面按群 ID 加入，或先搜索。</p>';
 
-    document.querySelectorAll('#mode button').forEach(function (b) {
+    root.querySelectorAll('#mode button').forEach(function (b) {
       b.classList.toggle('act', b.dataset.m === state.replyMode);
     });
     tags(el('list'), state.replyList, function (nick) {
@@ -205,9 +202,9 @@
     // 群页上这是**本群**的模型，所以多一个"跟随默认"选项（值空 = 不单独指定）。
     var knownModels = ['deepseek-flash', 'deepseek-v4-pro'];
     var model;
-    if (window.__ROOM__) {
+    if (roomId) {
       var sel = el('apiModel');
-      var inherit = document.getElementById('modelInherit');
+      var inherit = root.getElementById('modelInherit');
       if (!inherit) {
         inherit = document.createElement('option');
         inherit.id = 'modelInherit';
@@ -246,12 +243,12 @@
       : '还没设置，粘贴 sk-… 后保存';
     var roomKeyRooms = (state.apiRoomKeys || []).map(function (item) { return item.room; });
     el('apiRoomKeyText').value = '';
-    if (window.__ROOM__) {
+    if (roomId) {
       // 单群页：这个文本框只管当前这一个群，别群的 key 在这里改不了
       el('apiRoomKeyText').placeholder = 'sk-xxxxxxxx（只填这个群的 key，不写群名）';
       el('apiKeyHint').textContent =
         '群主/群管理员能改本群的 Key；其余设置（白名单、分条、工作目录…）归管理员。' +
-        (roomKeyRooms.indexOf(window.__ROOM__) >= 0 ? ' 本群已经单独配了 key（要换就重填，写 - 清空）。' : '');
+        (roomKeyRooms.indexOf(roomId) >= 0 ? ' 本群已经单独配了 key（要换就重填，写 - 清空）。' : '');
     } else {
       el('apiRoomKeyText').placeholder = 'test = sk-xxxxxxxx（一行一个，只写不回显）';
       el('apiKeyHint').textContent = (state.brainType === 'api'
@@ -282,18 +279,19 @@
     setMsg('正在退出…');
     api('api/logout', {}).then(function (result) {
       if (!result.ok) { setMsg(result.error || '退出失败', 'bad'); return; }
-      location.href = '/bot/login';
+      if (embedded) embedded.expired();
+      else location.href = '/bot/login';
     }).catch(function () { setMsg('退出失败，请重试', 'bad'); });
   };
   el('reload').onclick = function () { load(); };
   // 任何输入框 / 下拉框 / 开关一动就点亮"保存"。
   // 之前只有少数几个控件手写了 markDirty，**文本输入框一个都没绑** ——
   // 改了字按钮还是灰的，用户只会觉得"保存按钮坏了"（实测就卡在这）。
-  document.querySelectorAll('input, textarea, select').forEach(function (node) {
+  root.querySelectorAll('input, textarea, select').forEach(function (node) {
     node.addEventListener('input', markDirty);
     node.addEventListener('change', markDirty);
   });
-  document.querySelectorAll('#mode button').forEach(function (b) {
+  root.querySelectorAll('#mode button').forEach(function (b) {
     b.onclick = function () { state.replyMode = b.dataset.m; render(); markDirty(); };
   });
   el('mentionOnly').onclick = function () {
@@ -310,7 +308,7 @@
   };
   /** 群页的接口要带上 room，后端据此取/存这个群自己的设置。 */
   function roomQuery() {
-    return window.__ROOM__ ? ('?room=' + encodeURIComponent(window.__ROOM__)) : '';
+    return roomId ? ('?room=' + encodeURIComponent(roomId)) : '';
   }
   function collect() {
     var body = {
@@ -326,15 +324,15 @@
                  : el('apiModel').value.trim()),
       apiKey: el('apiKey').value.trim(),
       // 单群页：key 单独一个框，群名用地址里的那个，不让手写房间 ID
-      apiRoomKeyText: window.__ROOM__
+      apiRoomKeyText: roomId
         ? (function () {
             var v = el('singleRoomKey').value.trim();
             if (!v) return '';                       // 留空 = 不改
-            return window.__ROOM__ + ' = ' + v;      // 后端会再校验一次群名
+            return roomId + ' = ' + v;      // 后端会再校验一次群名
           })()
         : el('apiRoomKeyText').value,
       // 单群页：告诉后端"这一页只管这个群"，后端据此只放行这个群的改动
-      room: window.__ROOM__ || '',
+      room: roomId || '',
       workDir: el('workDir').value,
       fileMaxMb: parseInt(el('fileMaxMb').value, 10),
       fileRoots: el('fileRoots').value.split(';').map(function (s) { return s.trim(); })
@@ -345,7 +343,7 @@
       perCharMs: parseInt(el('perChar').value, 10),
       maxGapMs: parseInt(el('maxGap').value, 10)
     };
-    if (window.__ROOM__) {
+    if (roomId) {
       // 群页：名单是**这个群自己的**，用 roomReply* 提交，别动全局那份
       body.roomReplyMode = state.replyMode;
       body.roomReplyList = state.replyList;
@@ -417,5 +415,15 @@
     joinRoom(v.toLowerCase(), el('btnAddRoom'));
     el('addRoom').value = '';
   };
+  if (embedded) {
+    state = embedded.state;
+    render();
+    return function () { return dirty; };
+  }
   load();
-})();
+};
+if (!document.getElementById('rcBotTemplate')) {
+  var botConfig = document.getElementById('botConfig');
+  window.DChatMountBot(document, botConfig ? botConfig.dataset.room : '',
+    botConfig ? botConfig.dataset.page : '');
+}

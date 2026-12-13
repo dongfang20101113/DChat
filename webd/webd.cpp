@@ -62,6 +62,7 @@ using dchat::web::SafeReleaseName;
 #include "crypto.h"
 #include "socket_util.h"
 #include "web_assets.h"
+#include "../plugins/dsh-bot/ui_page.h"
 #include "github_star.h"
 
 namespace {
@@ -1192,7 +1193,6 @@ const char* kIndexHtml = R"HTML(<!doctype html>
     <a class="rail-item active" href="/chat" title="聊天" aria-label="聊天" aria-current="page"><svg class="icon"><use href="/assets/icons.svg#i-chat"/></svg></a>
     <button id="btnPanel" class="rail-item" title="房间中心" aria-label="房间中心"><svg class="icon"><use href="/assets/icons.svg#i-grid"/></svg></button>
     <a id="rset" class="rail-item u-inline-3" href="#" title="房间设置" aria-label="房间设置"><svg class="icon"><use href="/assets/icons.svg#i-settings"/></svg></a>
-    <a id="botlink" class="rail-item u-inline-4" href="#" title="群机器人" aria-label="群机器人"><svg class="icon"><use href="/assets/icons.svg#i-grid"/></svg></a>
     <a id="adminlink" class="rail-item u-inline-5" href="/admin" title="服务器管理" aria-label="服务器管理"><svg class="icon"><use href="/assets/icons.svg#i-shield"/></svg></a>
     <span class="rail-spacer"></span>
     <a class="rail-item" href="/download" title="下载客户端" aria-label="下载客户端"><svg class="icon"><use href="/assets/icons.svg#i-download"/></svg></a>
@@ -1301,6 +1301,8 @@ const char* kIndexHtml = R"HTML(<!doctype html>
 <script src="/assets/chat/message-search.js"></script>
 <script src="/assets/chat/markdown-editor.js"></script>
 __ROOM_CENTER__
+<script src="/assets/bot/manage/page.js"></script>
+<script src="/assets/chat/room-bot.js"></script>
 <script src="/assets/chat/center.js"></script>
 <script src="/assets/chat/color-tools.js"></script>
 <script src="/assets/chat/extra.js"></script>
@@ -1738,7 +1740,15 @@ std::string FillPage(const char* page, const std::string& roomId) {
             at = html.find(token, at + value.size());
         }
     };
-    if (page == kIndexHtml) replaceAll("__ROOM_CENTER__", dchat::web::chat_center_html);
+    if (page == kIndexHtml) {
+        replaceAll("__ROOM_CENTER__", dchat::web::chat_center_html);
+        // Clone only our compiled form into a shadow root. No remote markup or scripts.
+        const std::string bot = dchat::dshbot::kUiPage;
+        const auto begin = bot.find("<body>");
+        const auto end = bot.find("<script", begin);
+        if (begin != std::string::npos && end != std::string::npos)
+            replaceAll("__ROOM_BOT_FORM__", bot.substr(begin + 6, end - begin - 6));
+    }
     replaceAll("__ROOM_ID__", roomId);
     replaceAll("__ADMIN_ENABLED__", g_config.adminPort > 0 ? "true" : "false");
     // 上传上限放进页面，页面上的提示文字和前端那道预检才和服务器一致

@@ -61,6 +61,8 @@ window.DChatCenter = (() => {
     q('deleteGo').hidden = !owner;
     q('rcLeaveHint').textContent = owner ? '解散后，所有成员都将失去此群组。' : '退出后需要重新加入才能参与讨论。';
     if (!load) return;
+    if (tab === 'bot') window.DChatRoomBot.open(target,name,kind);
+    else window.DChatRoomBot.reset();
     if (tab === 'members') q('membersGo').click();
     if (tab === 'online') renderOnline();
     if (tab === 'cmd') window.DChatColorTools?.refresh();
@@ -74,6 +76,7 @@ window.DChatCenter = (() => {
     q('banCustom').hidden = q('banHint').hidden = true;
     q('pendingList').replaceChildren();
     q('memberList').replaceChildren();
+    window.DChatRoomBot.reset();
     window.DChatColorTools?.reset();
     clearStatus();
   }

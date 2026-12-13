@@ -66,15 +66,15 @@
      - 「谁能让它开口」在群页上是**这个群自己的**黑白名单，所以谁都能看；
      - 触发方式/本机操作/大脑这些全局项只有 room-admin 看得到；
      - api-key 页只留本群 key 那一行。 */
-  html.room-mode #cardRooms,
-  html.room-mode:not(.room-manage) #cardReply { display:none; }
-  html.room-mode:not(.room-admin) #cardTrigger,
-  html.room-mode:not(.room-admin) #cardLocal,
-  html.room-mode:not(.room-admin) #cardTyping,
-  html.room-mode #cardRoomManage { display:none; }
+  :is(html,.bot-shell).room-mode #cardRooms,
+  :is(html,.bot-shell).room-mode:not(.room-manage) #cardReply { display:none; }
+  :is(html,.bot-shell).room-mode:not(.room-admin) #cardTrigger,
+  :is(html,.bot-shell).room-mode:not(.room-admin) #cardLocal,
+  :is(html,.bot-shell).room-mode:not(.room-admin) #cardTyping,
+  :is(html,.bot-shell).room-mode #cardRoomManage { display:none; }
   /* 「大脑」卡片：api-key 页要靠它显示本群 key 输入框（谁都得看得见）；
      manage 页上它装的是全局大脑设置，只有 room-admin 看得到。 */
-  html.room-manage:not(.room-admin) #cardBrain { display:none; }
+  :is(html,.bot-shell).room-manage:not(.room-admin) #cardBrain { display:none; }
   a.tag { color:var(--accent); text-decoration:none; }
   a.tag:hover { border-color:var(--accent); background:var(--surface-secondary); }
 
