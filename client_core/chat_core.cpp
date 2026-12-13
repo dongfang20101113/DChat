@@ -205,7 +205,9 @@ void ChatCore::HandleLine(const std::string& line) {
     if (files_ && files_->HandleLine(line, [this](const std::string& text) {
             if (delegate_) delegate_->OnTransferProgress(text);
         })) {
-        return;
+        // Keep transfer bookkeeping and the old progress receipt for older clients.
+        if (!delegate_ || !delegate_->WantsFileOfferCards() ||
+            line.rfind("FILE_OFFER ", 0) != 0) return;
     }
 
     const Message message = ParseLine(line);
@@ -320,12 +322,8 @@ void ChatCore::HandleLine(const std::string& line) {
         // 按房间分：就在当前会话就原地显示，不是当前会话就在正文前标上房间名
         // （和 RMSG 的处理方式一致）。
         if (words.size() >= 3) {
-            std::string payload;
-            for (std::size_t i = 1; i < words.size(); ++i) {
-                if (!payload.empty()) payload += " ";
-                payload += words[i];
-            }
-            const FileOffer offer = ParseFileOffer(payload);
+            // ParseLine consumes the command field. Keep the owner's nickname in the payload.
+            const FileOffer offer = ParseFileOffer(BuildLine("FILE_OFFER", JoinWords(words, 1)));
             if (offer.valid) {
                 ChatMessage card;
                 card.valid = true;

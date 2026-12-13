@@ -115,6 +115,8 @@ public:
     virtual void OnDisconnected(const std::string& reason) = 0;
     virtual void OnOnlineNicks(const std::vector<std::string>& nicks) = 0;
     virtual void OnTransferProgress(const std::string& text) = 0;
+    // Web clients also need typed lobby offers to associate an attachment with its sender.
+    virtual bool WantsFileOfferCards() const { return false; }
     virtual void OnColorSettingChanged(bool enabled, const std::string& rawRest) = 0;
     /**
      * 用户敲了 /voice。

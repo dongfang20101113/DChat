@@ -71,7 +71,21 @@ def main(binary):
             assert b'data-star="false"' in home
             assert request(port, "/github/star/start", "POST")[0] == 404
             assert b'id="idea"' in home and b'__UPLOAD_MB__' not in home
-            assert b'id="loginForm"' in request(port, "/chat")[2]
+            status, headers, chat = request(port, "/chat")
+            assert status == 200 and b'id="loginForm"' in chat
+            assert "frame-src 'self'" in headers["Content-Security-Policy"]
+            assert "unsafe-inline" not in headers["Content-Security-Policy"]
+            assert b'id="rcBotTemplate"' in chat and b'__ROOM_BOT_FORM__' not in chat
+            status, headers, runner = request(port, "/miniapp/runner")
+            policy = headers["Content-Security-Policy"]
+            assert status == 200 and b"dchat:init" in runner
+            for directive in ("sandbox allow-scripts", "connect-src 'none'", "default-src 'none'",
+                              "form-action 'none'", "frame-ancestors 'self'", "worker-src 'none'"):
+                assert directive in policy
+            assert "allow-same-origin" not in policy and "unsafe-eval" not in policy
+            assert "Set-Cookie" not in headers
+            assert request(port, "/assets/chat/miniapp-runner.html")[0] == 404
+            assert request(port, "/miniapp/runner", "POST")[0] == 405
             assert b'data-room="test"' in request(port, "/room/test")[2]
             status, _, center = request(port, "/room/test/center?tab=members")
             assert status == 200 and b'data-room="test"' in center

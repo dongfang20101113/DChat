@@ -836,6 +836,7 @@ public:
         for (const std::string& nick : clean) line += "\t" + nick;
         SendLine(line);
     }
+    bool WantsFileOfferCards() const override { return true; }
     void OnTransferProgress(const std::string& text) override { SendLine("SYS\t" + text); }
     void OnColorSettingChanged(bool enabled, const std::string& rules) override {
         // Only server RULES determine availability. A local preference cannot enable it.
@@ -1177,6 +1178,7 @@ const char* kIndexHtml = R"HTML(<!doctype html>
 <link rel="stylesheet" href="/assets/markdown.css">
 <link rel="stylesheet" href="/assets/chat/page.css">
 <link rel="stylesheet" href="/assets/chat/panel.css">
+<link rel="stylesheet" href="/assets/chat/miniapp.css">
 <link rel="stylesheet" href="/assets/chat/color-tools.css"></head><body class="auth-checking">
 <header>
   <button id="menu" title="会话列表" aria-label="打开会话列表" aria-expanded="false" aria-controls="rooms"><svg class="icon"><use href="/assets/icons.svg#i-menu"/></svg></button>
@@ -1296,6 +1298,7 @@ const char* kIndexHtml = R"HTML(<!doctype html>
 <script src="/assets/chat/reconnect.js"></script>
 <script src="/assets/markdown.js"></script>
 <script src="/assets/chat/chat-color.js"></script>
+<script src="/assets/chat/miniapp.js"></script>
 <script src="/assets/chat/app.js"></script>
 <script src="/assets/chat/voice-transcript.js"></script>
 <script src="/assets/chat/message-search.js"></script>
@@ -1958,7 +1961,7 @@ void ServeConnection(dchat::sock::Handle handle) {
 
     // ---- 普通 HTTP：页面 + 静态下载 ----
     auto reply = [&](const std::string& status, const std::string& type,
-                     const std::string& body) {
+                     const std::string& body, bool chat = false) {
         const int code = std::atoi(status.c_str());
         const bool htmlError = code >= 400 && type.rfind("text/plain", 0) == 0 && method == "GET";
         const std::string responseBody = htmlError ? ErrorPage(code, body) : body;
@@ -1969,6 +1972,7 @@ void ServeConnection(dchat::sock::Handle handle) {
                                  "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff"
                                  "\r\nReferrer-Policy: no-referrer\r\nPermissions-Policy: camera=(), geolocation=()"
                                  "\r\nContent-Security-Policy: " + std::string(kPageCsp) +
+                                 (chat ? "; frame-src 'self'" : "") +
                                  "\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n";
         SendAll(handle, head.data(), head.size());
         if (method != "HEAD") SendAll(handle, responseBody.data(), responseBody.size());
@@ -2012,6 +2016,26 @@ void ServeConnection(dchat::sock::Handle handle) {
         return;
     }
 
+    if (route == "/miniapp/runner") {
+        // Static bootstrap only. Never serve an uploaded file as a same-origin HTML page.
+        if (method != "GET" && method != "HEAD") {
+            reply("405 Method Not Allowed", "text/plain; charset=utf-8", "method not allowed");
+            return;
+        }
+        const std::string_view runner = dchat::web::chat_miniapp_runner_html;
+        const std::string head = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
+            "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n"
+            "Permissions-Policy: camera=(), microphone=(), geolocation=(), display-capture=(), "
+            "clipboard-read=(), clipboard-write=(), payment=(), usb=(), serial=(), fullscreen=()\r\n"
+            "Content-Security-Policy: sandbox allow-scripts; default-src 'none'; "
+            "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; "
+            "font-src data:; media-src data: blob:; connect-src 'none'; worker-src 'none'; "
+            "frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'self'\r\n"
+            "Content-Length: " + std::to_string(runner.size()) + "\r\nConnection: close\r\n\r\n";
+        SendAll(handle, head.data(), head.size());
+        if (method == "GET") SendAll(handle, runner.data(), runner.size());
+        return;
+    }
     if (route.rfind("/assets/", 0) == 0) {
         const dchat::web::Asset* asset = dchat::web::FindAsset(route);
         if (!asset) { reply("404 Not Found", "text/plain; charset=utf-8", "asset not found"); return; }
@@ -2058,7 +2082,7 @@ void ServeConnection(dchat::sock::Handle handle) {
     } else if (route == "/chat" || route == "/chat/") {
         // 也要走一次 FillRoom（房间号填空）：否则页面里留着字面量 "__ROOM_ID__"，
         // 前端会把它当成房间名去 /open，等于每次打开首页都白报一条错。
-        reply("200 OK", "text/html; charset=utf-8", FillPage(kIndexHtml, ""));
+        reply("200 OK", "text/html; charset=utf-8", FillPage(kIndexHtml, ""), true);
     } else if (route == "/bot" || route.rfind("/bot/", 0) == 0 ||
                IsRoomBotPath(route)) {
         // 机器人的管理界面挂在这里（公网可达，8080 本来就在用）。
@@ -2180,7 +2204,7 @@ void ServeConnection(dchat::sock::Handle handle) {
                            AsciiFileNameFallback(name) + "\"; filename*=UTF-8''" +
                            Rfc5987Encode(name) + "\r\n") +
                 "Content-Length: " + std::to_string(size) +
-                "\r\nCache-Control: private, no-store\r\nReferrer-Policy: no-referrer"
+                "\r\nCache-Control: private, no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer"
                 "\r\nConnection: close\r\n\r\n";
             SendAll(handle, head.data(), head.size());
             char chunk[65536];
@@ -2217,10 +2241,10 @@ void ServeConnection(dchat::sock::Handle handle) {
         const bool isRoomPath = !segments.empty() && segments[0] == "room";
         if (isRoomPath && segments.size() == 1) {
             // /room 单独访问：当成首页（没指定哪个房间）
-            reply("200 OK", "text/html; charset=utf-8", FillPage(kIndexHtml, ""));
+            reply("200 OK", "text/html; charset=utf-8", FillPage(kIndexHtml, ""), true);
         } else if (isRoomPath && (segments.size() == 2 ||
                    (segments.size() == 3 && segments[2] == "center")) && IsWebRoomId(segments[1])) {
-            reply("200 OK", "text/html; charset=utf-8", FillPage(kIndexHtml, segments[1]));
+            reply("200 OK", "text/html; charset=utf-8", FillPage(kIndexHtml, segments[1]), true);
         } else if (isRoomPath && segments.size() == 3 && segments[2] == "settings" &&
                    IsWebRoomId(segments[1])) {
             reply("200 OK", "text/html; charset=utf-8",
