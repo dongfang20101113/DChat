@@ -14,12 +14,17 @@ window.DChatCenter = (() => {
 
   function notice(level, text) {
     if (!target || (level !== 'err' && (level !== 'sys' || Date.now() > actionUntil))) return;
+    if (tab === 'cmd' && q('banResult').textContent && Date.now() <= actionUntil) {
+      showBanResult(text,level === 'err');
+      return;
+    }
     q('rcStatus').classList.toggle('error', level === 'err');
     q('rcStatus').textContent = text;
   }
   function clearStatus() {
     actionUntil = 0;
     q('rcStatus').textContent = '';
+    q('banResult').textContent = '';
   }
   function render(load = false) {
     if (!target) return;
@@ -64,6 +69,9 @@ window.DChatCenter = (() => {
   function resetFields() {
     for (const id of ['annText','nickText','cpNew','cpNew2']) q(id).value = '';
     q('auditGo').textContent = '查看申请';
+    q('cmdNick').value = q('banCustom').value = '';
+    q('banLength').value = '1h';
+    q('banCustom').hidden = q('banHint').hidden = true;
     q('pendingList').replaceChildren();
     q('memberList').replaceChildren();
     window.DChatColorTools?.reset();

@@ -147,7 +147,19 @@
             <div class="rc-line"><h2>服务器管理</h2><button id="cmdOps">管理员名单</button></div>
             <p>以下操作需要服务器管理员权限。</p>
             <input id="cmdNick" aria-label="管理对象" placeholder="用户昵称">
-            <div class="rc-line"><button id="cmdBan" class="warn">封禁</button><button id="cmdKick" class="warn">踢出</button><button id="cmdUnban">解封</button></div>
+            <div class="rc-line rc-moderation">
+              <label for="banLength">封禁时长</label>
+              <select id="banLength">
+                <option value="10m">10 分钟</option><option value="1h" selected>1 小时</option>
+                <option value="1d">1 天</option><option value="7d">7 天</option>
+                <option value="custom">自定义</option><option value="permanent">永久</option>
+              </select>
+              <input id="banCustom" hidden aria-label="自定义时长" maxlength="24" placeholder="例如 1h30m">
+              <button id="cmdBan" class="warn">封禁</button>
+            </div>
+            <p id="banHint" hidden>可组合 w 周、d 天、h 小时、m 分钟、s 秒，例如 1h30m。</p>
+            <div class="rc-line"><button id="cmdKick" class="warn">踢出</button><button id="cmdUnban">解封</button><button id="cmdBans">封禁名单</button></div>
+            <p id="banResult" role="status"></p>
             <div class="rc-line"><input id="cmdSay" aria-label="全服广播" placeholder="广播内容"><button id="cmdSayGo">发送广播</button></div>
           </div>
         </section>
