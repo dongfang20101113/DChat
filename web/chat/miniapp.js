@@ -93,14 +93,15 @@ window.DChatMiniApp = (() => {
     job.status.classList.remove('error');
     job.status.textContent = '正在读取小程序…';
     job.observer = new MutationObserver(() => { if (!job.card.isConnected && current === job) stop(); });
-    job.observer.observe(logEl,{childList:true,subtree:true});
+    job.observer.observe(job.card.parentElement,{childList:true});
+    if (job.card.closest('#log')) job.observer.observe(logEl,{childList:true,subtree:true});
     if (!job.id) { display(job,job.source); return; }
     job.timeout = setTimeout(() => stop('读取超时，请重试。'),30000);
     if (fileTickets.has(job.id)) read(job);
     else if (!send('INPUT\t/get ' + job.id)) stop('连接已断开，请重试。');
   }
 
-  function card({id, name, source}) {
+  function card({id, name, source, standalone = false}) {
     const box = document.createElement('div');
     box.className = 'mini-card';
     const bar = document.createElement('div');
@@ -133,7 +134,7 @@ window.DChatMiniApp = (() => {
     }
     bar.append(expand,run);
     box.append(bar,status);
-    if (!id && isDocument(source)) {
+    if (!standalone && !id && isDocument(source)) {
       const details = document.createElement('details');
       const summary = document.createElement('summary');
       const code = document.createElement('pre');

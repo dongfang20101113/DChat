@@ -25,6 +25,7 @@
     scrollSyncFrame = requestAnimationFrame(() => { syncingScroll = false; });
   }
   function refresh() {
+    window.DChatAppLinks?.refresh();
     cancelAnimationFrame(previewFrame);
     previewFrame = requestAnimationFrame(() => {
       preview.textContent = '';

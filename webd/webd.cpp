@@ -52,6 +52,7 @@
 
 #include "chat_core.h"
 #include "web_security.h"
+#include "app_shares.h"
 
 using dchat::web::AsciiFileNameFallback;
 using dchat::web::EscapeHtml;
@@ -355,14 +356,16 @@ bool OpSessionNick(const std::string& id, std::string* nick);
 int WebUploadLimitMb();
 // 服务器有没有开彩色聊天（chatcolor 规则），页面据此决定渲不渲染色码
 bool ChatColorEnabled();
+bool IsWebRoomId(const std::string& text);
+dchat::shares::Store appShares;
 
 class Session : public dchat::ChatCoreDelegate,
                 public std::enable_shared_from_this<Session> {
 public:
     Session(dchat::sock::Handle handle, const std::string& serverHost, int serverPort,
-            bool secureOrigin, const std::string& resumeId)
+            bool secureOrigin, const std::string& resumeId, const std::string& origin)
         : handle_(handle), serverHost_(serverHost), serverPort_(serverPort),
-          secureOrigin_(secureOrigin), resumeId_(resumeId) {}
+          secureOrigin_(secureOrigin), resumeId_(resumeId), origin_(origin) {}
     ~Session() override {
         std::fprintf(stderr, "[session] 销毁（dchat 连接随之关闭）\n");
         std::fflush(stderr);
@@ -464,13 +467,31 @@ public:
             if (!core_->SendMessage(safeText)) SendLine("ERROR\tMarkdown 消息发送失败，请检查连接");
             return;
         }
-        if (command == "send") {
+        if (command == "app_list") {
+            if (core_ && core_->LoggedIn()) SendLine("APP_LIST" + appShares.Links(core_->SelfNick()));
+            return;
+        }
+        if (command == "app_revoke") {
+            const auto at = rest.find('\t');
+            if (!core_ || !core_->LoggedIn() || at == std::string::npos) return;
+            const auto room = rest.substr(0,at), token = rest.substr(at+1);
+            if (IsWebRoomId(room) && dchat::shares::ValidToken(token)) {
+                const bool ok = appShares.Revoke(room,core_->SelfNick(),token);
+                SendLine("APP_REVOKED\t" + token + (ok ? "\t1" : "\t0"));
+            }
+            return;
+        }
+        if (command == "send" || command == "send_app") {
             const std::size_t first = rest.find('\t');
             const std::size_t second = first == std::string::npos ? first : rest.find('\t', first + 1);
             const std::string id = rest.substr(0, first);
             const std::string mode = first == std::string::npos ? std::string() :
                 rest.substr(first + 1, second == std::string::npos ? second : second - first - 1);
-            const std::string body = second == std::string::npos ? std::string() : rest.substr(second + 1);
+            const bool share = command == "send_app";
+            const auto third = !share || second == std::string::npos ? std::string::npos : rest.find('\t',second+1);
+            const auto last = third == std::string::npos ? std::string::npos : rest.find('\t',third+1);
+            const auto split = share ? last : second;
+            std::string body = split == std::string::npos ? std::string() : rest.substr(split + 1);
             const bool validId = !id.empty() && id.size() <= 32 &&
                 std::all_of(id.begin(), id.end(), [](unsigned char c) {
                     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
@@ -485,12 +506,59 @@ public:
                 SendLine("SEND_FAIL\t" + id + "\t连接尚未恢复");
                 return;
             }
+            std::unique_ptr<dchat::shares::Pending> pending;
+            std::string room;
+            if (share) {
+                room = rest.substr(second+1,third-second-1);
+                const auto fail = [&](const std::string& why) { SendLine("SEND_FAIL\t" + id + "\t" + why); };
+                const auto now = std::chrono::steady_clock::now();
+                bool active = false;
+                {
+                    std::lock_guard<std::mutex> lock(pendingSendMutex_);
+                    active = room == shareRoom_;
+                }
+                if (!active || !IsWebRoomId(room) || room != core_->CurrentRoom() ||
+                    origin_.size() > 300 || origin_.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789.-:/[]") != std::string::npos) {
+                    fail("当前房间暂不可分享，请确认已进入群聊"); return;
+                }
+                if (now - lastShare_ >= std::chrono::seconds(10)) {
+                    lastShare_ = now;
+                    shareCount_ = 0;
+                }
+                if (++shareCount_ > 12) {
+                    fail("发布过快，请稍后再试"); return;
+                }
+                pending = std::make_unique<dchat::shares::Pending>(appShares);
+                std::size_t total = 0, count = 0;
+                // The author supplies explicit HTML bytes. Never publish from a file ID,
+                // historical message, private conversation or another account's ticket.
+                for (auto pos = third+1; pos <= last;) {
+                    const auto comma = rest.find(',',pos);
+                    const auto end = comma < last ? comma : last;
+                    std::vector<unsigned char> bytes;
+                    if (++count > 8 || end <= pos || end-pos > 1398104 ||
+                        !dchat::Base64Decode(rest.substr(pos,end-pos),&bytes) || bytes.empty() ||
+                        (total += bytes.size()) > dchat::shares::kMaxBytes) {
+                        fail("每次最多分享 8 个 HTML，合计不超过 1 MiB"); return;
+                    }
+                    const std::string token = RandomWebId();
+                    if (!pending->Add(room,core_->SelfNick(),token,std::string(bytes.begin(),bytes.end()))) {
+                        fail("公开链接创建失败，请检查内容或撤销不用的链接以释放空间"); return;
+                    }
+                    body += "\n" + origin_ + "/room/" + room + "/" + token;
+                    pos = end + 1;
+                }
+                if (dchat::EscapeText(body).size() > 3800) {
+                    fail("加入链接后消息过长，请将网页保存为 HTML 附件发送"); return;
+                }
+            }
             // Browser-only request ID: the shared C++ protocol and native clients stay compatible.
             // An own-message echo means the server accepted and broadcast this text.
             const std::string safeText = mode == "markdown" && !Trim(body).empty() && Trim(body)[0] == '/'
                 ? std::string("\xE2\x81\xA0") + body : body;
             {
                 std::lock_guard<std::mutex> lock(pendingSendMutex_);
+                pendingApps_ = std::move(pending);
                 pendingSendId_ = id;
                 pendingSendText_ = safeText;
                 pendingSendRoom_ = core_->CurrentRoom();
@@ -498,7 +566,7 @@ public:
             if (!core_->SendMessage(safeText)) {
                 {
                     std::lock_guard<std::mutex> lock(pendingSendMutex_);
-                    if (pendingSendId_ == id) pendingSendId_.clear();
+                    if (pendingSendId_ == id) { pendingSendId_.clear(); pendingApps_.reset(); }
                 }
                 SendLine("SEND_FAIL\t" + id + "\t连接已断开");
             }
@@ -695,10 +763,10 @@ public:
                                    message.text + "\t" + std::to_string(message.historySeq) + "\t" +
                                    (message.kind == dchat::ChatMessage::Kind::Own ? "1" : "0") + "\t" +
                                    (message.mentionMe ? "1" : "0");
-                SendLine(line);
+                std::string confirmed;
+                bool published = true;
                 if (message.kind == dchat::ChatMessage::Kind::Own &&
                     core_ && !core_->ReplayingHistory()) {
-                    std::string confirmed;
                     {
                         std::lock_guard<std::mutex> lock(pendingSendMutex_);
                         // Before ROOMLIST arrives the core has no room ID, while the
@@ -714,13 +782,19 @@ public:
                             message.text.compare(prefix, pendingSendText_.size(), pendingSendText_) == 0 &&
                             core_ && core_->CurrentRoom() != pendingSendRoom_;
                         if (!pendingSendId_.empty() && (direct || otherRoom)) {
+                            if (pendingApps_) {
+                                published = pendingApps_->Publish();
+                                pendingApps_.reset();
+                            }
                             confirmed.swap(pendingSendId_);
                             pendingSendText_.clear();
                             pendingSendRoom_.clear();
                         }
                     }
-                    if (!confirmed.empty()) SendLine("SEND_ACK\t" + confirmed);
                 }
+                SendLine(line);
+                if (!confirmed.empty()) SendLine("SEND_ACK\t" + confirmed);
+                if (!published) SendLine("ERROR\t消息已发出，但分享链接发布失败");
                 return;
             }
             case dchat::ChatMessage::Kind::Error:
@@ -735,6 +809,7 @@ public:
                     {
                         std::lock_guard<std::mutex> lock(pendingSendMutex_);
                         rejected.swap(pendingSendId_);
+                        pendingApps_.reset();
                         pendingSendText_.clear();
                         pendingSendRoom_.clear();
                     }
@@ -906,6 +981,11 @@ public:
                                  here->joinMode + here->announcement + "|";
                 }
                 if (signature == last) continue;
+                {
+                    std::lock_guard<std::mutex> lock(self->pendingSendMutex_);
+                    self->shareRoom_ = here && (here->kind == "group" || here->kind == "hall")
+                        ? current : std::string();
+                }
                 last = signature;
                 // 先报行数 + 当前会话，再逐行发，最后 ROOMS_END 收尾
                 // —— 和协议里的 ROOMLIST / ROOMLIST_END 是同一个套路。
@@ -1118,7 +1198,12 @@ private:
     std::string pendingSendId_;
     std::string pendingSendText_;
     std::string pendingSendRoom_;
+    std::unique_ptr<dchat::shares::Pending> pendingApps_;
+    std::string shareRoom_;
+    std::chrono::steady_clock::time_point lastShare_;
+    unsigned shareCount_ = 0;
     std::string resumeId_;
+    std::string origin_;
     std::string pendingUser_;
     std::string activeUser_;
     std::string pendingPassword_;
@@ -1239,6 +1324,7 @@ const char* kIndexHtml = R"HTML(<!doctype html>
   <button class="ghost" id="mic" disabled title="按住说话（点一下开始，再点一下发送）" aria-label="录制语音"><svg class="icon"><use href="/assets/icons.svg#i-mic"/></svg></button>
   <button id="send" disabled>发送</button>
   </div>
+  <label id="appShareNotice" hidden><input id="sharePublic" type="checkbox" checked>生成公开链接，任何拿到链接的人都可免登录运行</label>
   <div id="sendStatus" role="status" aria-live="polite"></div>
 </footer>
   </section>
@@ -1299,6 +1385,7 @@ const char* kIndexHtml = R"HTML(<!doctype html>
 <script src="/assets/markdown.js"></script>
 <script src="/assets/chat/chat-color.js"></script>
 <script src="/assets/chat/miniapp.js"></script>
+<script src="/assets/chat/app-links.js"></script>
 <script src="/assets/chat/app.js"></script>
 <script src="/assets/chat/voice-transcript.js"></script>
 <script src="/assets/chat/message-search.js"></script>
@@ -1459,7 +1546,6 @@ struct Config {
 void ServeAdmin(dchat::sock::Handle handle, const std::string& rawRequest);
 
 /** 房间 ID 的合法性校验（定义在后面，房间路由那边）。 */
-bool IsWebRoomId(const std::string& text);
 std::string ErrorPage(int code, const std::string& explanation);
 extern const char* kPageCsp;
 
@@ -1846,7 +1932,7 @@ void ServeConnection(dchat::sock::Handle handle) {
 
         const std::string resumeId = CookieValue(headers, request, "dchat_session");
         auto session = std::make_shared<Session>(handle, host, port,
-            origin.rfind("https://", 0) == 0, resumeId);
+            origin.rfind("https://", 0) == 0, resumeId, origin);
         {
             std::lock_guard<std::mutex> lock(g_sessionsMutex);
             g_sessions.push_back(session);
@@ -2245,6 +2331,22 @@ void ServeConnection(dchat::sock::Handle handle) {
         } else if (isRoomPath && (segments.size() == 2 ||
                    (segments.size() == 3 && segments[2] == "center")) && IsWebRoomId(segments[1])) {
             reply("200 OK", "text/html; charset=utf-8", FillPage(kIndexHtml, segments[1]), true);
+        } else if (isRoomPath && segments.size() == 3 && IsWebRoomId(segments[1]) &&
+                   dchat::shares::ValidToken(segments[2])) {
+            if (method != "GET" && method != "HEAD") {
+                reply("405 Method Not Allowed","text/plain; charset=utf-8","method not allowed");
+            } else {
+                const auto source = appShares.Read(segments[1],segments[2]);
+                if (source.empty()) {
+                    reply("404 Not Found","text/plain; charset=utf-8","分享链接不存在或已撤销");
+                } else {
+                    // Only base64 in an inert template. User HTML goes to the sandbox, never the host.
+                    std::string page = dchat::web::chat_shared_app_html;
+                    const std::string marker = "__APP_BASE64__";
+                    page.replace(page.find(marker),marker.size(),dchat::Base64Encode(source));
+                    reply("200 OK","text/html; charset=utf-8",page,true);
+                }
+            }
         } else if (isRoomPath && segments.size() == 3 && segments[2] == "settings" &&
                    IsWebRoomId(segments[1])) {
             reply("200 OK", "text/html; charset=utf-8",

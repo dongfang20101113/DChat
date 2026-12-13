@@ -1,5 +1,17 @@
 .msg:has(.mini-card){min-width:min(100%,350px);max-width:min(100%,740px)}
 .msg.app-open{width:min(100%,740px);flex:none}
+#appShareNotice[hidden]{display:none}
+#appShareNotice{display:flex;align-items:center;gap:7px;font-size:12px;line-height:1.6;color:var(--text-secondary)}
+#appShareNotice input{flex:none;accent-color:var(--accent);width:16px;height:16px;margin:0}
+#myAppList:not(:empty){margin-top:12px;color:var(--text-secondary);font-size:13px}
+#roomCenter #myAppList button{min-height:34px;padding:6px 9px}
+.app-link{margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;
+  padding:10px 12px;border-radius:12px;background:var(--surface);border:1px solid var(--border)}
+.app-link a{color:var(--text);font-weight:600;margin-right:auto;text-decoration:none}
+.app-link a:hover{text-decoration:underline}
+.app-link .ghost{padding:7px 10px;font-size:12px}
+.app-link code{flex-basis:100%;font-size:12px;white-space:normal;overflow-wrap:anywhere;
+  color:var(--text-secondary);user-select:all}
 .mini-card{margin:8px 0 2px;padding:14px;border:1px solid var(--border);
   border-radius:var(--radius-card);background:var(--surface);color:var(--text);
   min-width:0;white-space:normal}
