@@ -31,6 +31,15 @@ std::wstring Join(const std::vector<dchat::ColorRun>& runs) {
 int main() {
     using namespace dchat;
 
+    {
+        const std::wstring raw = L"&#ff0000前<gradient:#000000:#ffffff>红蓝绿</gradient>后";
+        const auto runs = ParseChatColors(raw, 0, true);
+        check(Join(runs) == L"前红蓝绿后" && runs.size() == 5 &&
+              runs[2].color == RGB(128,128,128) && runs[4].color == RGB(255,0,0), "渐变和颜色恢复");
+        check(Join(ParseChatColors(raw, 0, false)) == raw, "关闭渐变后保留原文");
+        const std::wstring bad = L"<gradient:#ff0000:#bad>测试</gradient>";
+        check(Join(ParseChatColors(bad, 0, true)) == bad, "无效渐变原样显示");
+    }
     // ---- 十六进制色码 ----
     {
         const std::vector<ColorRun> runs = ParseChatColors(L"#ff0000红字", RGB(1, 2, 3), true);

@@ -1,0 +1,58 @@
+/* Local ChatColor editor in the room center. */
+.cc-bar,#ccActions,.cc-modes,#ccStops>div{display:flex;align-items:center;gap:10px;min-width:0}
+#ccTools code{font:13px/1.6 ui-monospace,Consolas,monospace;color:var(--text-secondary);overflow-wrap:anywhere}
+#roomCenter #ccEnable{margin-left:auto;min-height:0;width:40px;height:24px;padding:2px;
+  border-radius:24px;justify-content:flex-start;background:var(--muted);border:none}
+#ccEnable::before{content:"";width:20px;height:20px;border-radius:50%;background:white;
+  transition:transform var(--motion-fast) var(--ease)}
+#roomCenter #ccEnable[aria-checked=true]{background:var(--accent)}
+#ccEnable[aria-checked=true]::before{transform:translateX(16px)}
+#ccEditor{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin-top:18px}
+.cc-preview{border:1px solid var(--border);border-radius:var(--radius-card);
+  min-height:104px;max-height:190px;background:var(--bg);padding:18px;display:grid;overflow:auto;
+  place-items:center;text-align:center;font-size:clamp(21px,3vw,31px);line-height:1.4;font-weight:700;
+  white-space:pre-wrap;overflow-wrap:anywhere;letter-spacing:-.025em}
+#ccPreview{min-width:0;max-width:100%}
+.cc-modes{background:var(--bg);border-radius:11px;gap:2px;padding:3px}
+#roomCenter .cc-modes button,#roomCenter #ccActions button{min-height:34px;padding:6px 12px;
+  color:var(--text-secondary);background:transparent;border-color:transparent}
+#roomCenter .cc-modes [aria-pressed=true]{background:var(--raised);border-color:var(--border);color:var(--text)}
+#ccActions{margin-left:auto;gap:2px}
+#roomCenter #ccActions button:hover{background:var(--surface-secondary);color:var(--text)}
+#ccStrip{height:6px;border-radius:8px}
+#ccStops{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(158px,100%),1fr));gap:10px}
+#ccStops>div{background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:4px 7px;gap:4px}
+#roomCenter #ccStops input{font:14px ui-monospace,Consolas,monospace;padding:7px 5px;background:transparent;border:0}
+#roomCenter #ccStops input[type=color]{width:32px;height:32px;flex:none;padding:0;cursor:pointer;border-radius:7px}
+#ccStops input::-webkit-color-swatch-wrapper{padding:0}
+#ccStops input::-webkit-color-swatch{border:0;border-radius:7px}
+#ccStops input::-moz-color-swatch{border:0;border-radius:7px}
+#roomCenter #ccStops input[aria-invalid=true],#roomCenter #ccError{color:var(--danger)}
+#roomCenter #ccStops button{background:transparent;color:var(--text-secondary);border:none;padding:0 7px;min-height:32px;font-size:18px}
+#ccPalette{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:7px}
+#roomCenter #ccPalette button{padding:0;border-radius:7px;min-height:32px;border:1px solid var(--border)}
+#ccPalette button[aria-pressed=true]{outline:2px solid var(--ink);outline-offset:2px}
+#roomCenter #ccEditor label{margin:4px 0 -7px;font-size:13px;color:var(--text-secondary)}
+.cc-output code{flex:1;white-space:pre-wrap;min-width:0;max-height:92px;overflow:auto}
+#ccHelp{padding-top:15px;border-top:1px solid var(--border);margin-top:18px}
+#ccHelp summary{cursor:pointer;font-size:13px;color:var(--text-secondary)}
+#ccHelp summary:hover{color:var(--text)}
+#ccHelp code{color:var(--ink)}
+@media(max-width:680px){
+  #ccPalette{grid-template-columns:repeat(8,minmax(0,1fr))}
+  .cc-bar{flex-wrap:wrap;gap:7px}
+  .cc-output code{flex-basis:100%;margin-bottom:5px}
+  .cc-output button{flex:1}
+  #roomCenter .cc-modes button,#roomCenter #ccActions button{padding:6px 7px;min-height:38px}
+  #ccActions{gap:0}
+  #ccStops{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #ccStops>div:only-child{grid-column:1/-1}
+  #ccStops>div{gap:1px;padding-inline:4px}
+  #roomCenter #ccStops input{font-size:13px;padding-inline:3px}
+  #roomCenter #ccStops input[type=color]{width:27px;height:30px}
+}
+@media(max-width:375px){
+  #ccStops:has(button){grid-template-columns:minmax(0,1fr)}
+  #ccActions{margin-left:0}
+  #ccEditor .cc-bar{justify-content:space-between}
+}

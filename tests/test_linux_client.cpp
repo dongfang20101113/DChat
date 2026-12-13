@@ -118,6 +118,8 @@ void TestRooms() {
               "不在当前会话时给消息加了房间前缀");
     }
 
+    core.FeedLine("RMSG 10:30 devgroup bob <gradient:#ff0000:#0000ff>彩色文字</gradient>");
+    check(!delegate.messages.empty() && delegate.messages.back().hasColor, "群消息渐变触发图形客户端解析");
     core.FeedLine("GHIT devgroup " + devName + " 5 200 approval");
     core.FeedLine("GHIT_END");
     check(core.LastGroupHits().size() == 1, "GHIT 收进一条搜索结果");
@@ -236,6 +238,14 @@ int main() {
         check(two[0].rgb == 0x0000AA && two[1].rgb == 0x00AA00, "两段颜色各自正确");
         check(Join(two) == "ab", "文字一个字都没丢");
 
+        const std::string raw = "&c前<gradient:#000000:#00ff00:#ffffff>中👩‍💻文</gradient>后";
+        const auto gradient = dchat::ParseColorSegments(raw, white, true);
+        check(Join(gradient) == "前中👩‍💻文后" && gradient.size() == 5 &&
+              gradient[2].rgb == 0x00ff00 && gradient[4].rgb == 0xff5555, "渐变支持三色和组合表情");
+        check(Join(dchat::ParseColorSegments(raw, white, false)) == raw, "关闭后保留渐变标签");
+        const auto shortRuns = dchat::ParseColorSegments("<gradient:#000000:#ffffff>abcdef</gradient>", white, true, 2);
+        check(Join(shortRuns) == "abcdef" && shortRuns.size() == 2 &&
+              shortRuns.back().rgb == white, "渐变超出片段上限仍保留所有文字");
         auto trueColor = dchat::ParseColorSegments("&#ff8800橙", white, true);
         check(trueColor.size() == 1, "真彩色一段");
         check(trueColor[0].rgb == 0xFF8800, "&#rrggbb 解析正确");

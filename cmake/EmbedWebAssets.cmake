@@ -5,7 +5,7 @@ function(dchat_embed_web_assets output)
         home/index.html home/page.css home/page.js home/sky.js home/mark.svg home/star.js
         shared/markdown.js shared/markdown.css
         shared/tokens.css shared/base.css shared/components.css shared/theme.js shared/auth.js shared/icons.svg
-        chat/center.html chat/center.js
+        chat/center.html chat/center.js chat/chat-color.js chat/color-tools.js chat/color-tools.css
         chat/page.css chat/panel.css chat/avatar.js chat/media-status.js chat/drafts.js chat/send-state.js chat/reconnect.js chat/app.js chat/voice-transcript.js chat/message-search.js chat/markdown-editor.js chat/extra.js
         room-settings/page.css room-settings/page.js
         download/page.css download/page.js admin/page.css error/page.css

@@ -1,9 +1,11 @@
 window.DChatMarkdownRenderer = (appendStyledText = (host, text) => host.append(text)) => {
 /** 安全的 Markdown 子集：只创建 DOM 节点，不把用户文本交给 innerHTML。 */
 function appendMarkdownInline(host, text) {
-  const token = /(\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))/g;
+  const token = /(<gradient:(?:#[\da-fA-F]{6}:){1,7}#[\da-fA-F]{6}>[^<\r\n]+<\/gradient>|\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))/g;
   let last = 0, match;
   while ((match = token.exec(text))) {
+    // Leave the whole gradient with the surrounding text so outer ChatColor codes resume.
+    if (match[0].startsWith('<gradient:')) continue;
     if (match.index > last) appendStyledText(host, text.slice(last, match.index));
     let node;
     if (match[2]) { node = document.createElement('strong'); appendStyledText(node, match[2]); }

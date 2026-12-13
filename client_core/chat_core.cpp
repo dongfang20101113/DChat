@@ -177,6 +177,9 @@ void ChatCore::Notice(const std::string& text, ChatMessage::Kind kind) {
 }
 
 void ChatCore::Push(ChatMessage message) {
+    if (message.kind == ChatMessage::Kind::Say || message.kind == ChatMessage::Kind::Own)
+        message.hasColor = message.text.find('&') != std::string::npos ||
+                           message.text.find("<gradient:") != std::string::npos;
     if (replayingHistory_) message.historySeq = activeHistorySeq_;
     if (delegate_) delegate_->OnChatMessage(message);
 }
@@ -190,7 +193,6 @@ void ChatCore::HandleSay(const std::string& line) {
     message.time = info.time;
     message.nick = info.nick;
     message.text = info.text;
-    message.hasColor = info.text.find('&') != std::string::npos;
     // 自己发的消息用 Say 行回显（服务器会把消息广播回给发送者）
     message.kind = (!selfNick_.empty() && info.nick == selfNick_) ? ChatMessage::Kind::Own
                                                                   : ChatMessage::Kind::Say;

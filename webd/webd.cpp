@@ -836,7 +836,9 @@ public:
         SendLine(line);
     }
     void OnTransferProgress(const std::string& text) override { SendLine("SYS\t" + text); }
-    void OnColorSettingChanged(bool enabled, const std::string&) override {
+    void OnColorSettingChanged(bool enabled, const std::string& rules) override {
+        // Only server RULES determine availability. A local preference cannot enable it.
+        if (!rules.empty()) SendLine(std::string("CHATCOLOR\t") + (enabled ? "1" : "0"));
         SendLine("SYS\t彩色聊天：" + std::string(enabled ? "开" : "关"));
     }
     void OnVoiceCommand(const std::string&) override {
@@ -1173,7 +1175,8 @@ const char* kIndexHtml = R"HTML(<!doctype html>
 
 <link rel="stylesheet" href="/assets/markdown.css">
 <link rel="stylesheet" href="/assets/chat/page.css">
-<link rel="stylesheet" href="/assets/chat/panel.css"></head><body class="auth-checking">
+<link rel="stylesheet" href="/assets/chat/panel.css">
+<link rel="stylesheet" href="/assets/chat/color-tools.css"></head><body class="auth-checking">
 <header>
   <button id="menu" title="会话列表" aria-label="打开会话列表" aria-expanded="false" aria-controls="rooms"><svg class="icon"><use href="/assets/icons.svg#i-menu"/></svg></button>
   <b>DChat</b><span class="brand-note">Beyond Conversation.</span><span id="state" role="status">未连接</span>
@@ -1292,12 +1295,14 @@ const char* kIndexHtml = R"HTML(<!doctype html>
 <script src="/assets/chat/send-state.js"></script>
 <script src="/assets/chat/reconnect.js"></script>
 <script src="/assets/markdown.js"></script>
+<script src="/assets/chat/chat-color.js"></script>
 <script src="/assets/chat/app.js"></script>
 <script src="/assets/chat/voice-transcript.js"></script>
 <script src="/assets/chat/message-search.js"></script>
 <script src="/assets/chat/markdown-editor.js"></script>
 __ROOM_CENTER__
 <script src="/assets/chat/center.js"></script>
+<script src="/assets/chat/color-tools.js"></script>
 <script src="/assets/chat/extra.js"></script>
 </body></html>
 )HTML";

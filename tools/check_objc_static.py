@@ -60,6 +60,9 @@ def main():
         "initWithAttributedString", "checkboxWithTitle", "buttonWithTitle",
         "stringWithFormat", "stringWithUTF8String", "stringByAppendingString",
         "stringByAppendingPathComponent", "addItem", "addItemWithTitle",
+        # 消息搜索与跳转中使用的 NSString / NSCharacterSet 方法
+        "hasPrefix", "substringFromIndex", "substringToIndex", "rangeOfString",
+        "rangeOfCharacterFromSet", "decimalDigitCharacterSet",
         # 应用与窗口
         "sharedApplication", "setActivationPolicy", "activateIgnoringOtherApps", "run",
         "terminate", "setMainMenu", "setSubmenu", "center", "makeKeyAndOrderFront",

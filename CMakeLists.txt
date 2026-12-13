@@ -455,6 +455,8 @@ find_program(DCHAT_NODE_EXECUTABLE node)
 if(DCHAT_NODE_EXECUTABLE)
     add_test(NAME web_ui_templates
              COMMAND "${DCHAT_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/check-ui.js")
+    add_test(NAME web_chat_color
+             COMMAND "${DCHAT_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/chat-color.js")
     add_test(NAME web_media_status
              COMMAND "${DCHAT_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/media-status.js")
     add_test(NAME web_voice_transcript

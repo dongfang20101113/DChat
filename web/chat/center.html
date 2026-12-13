@@ -101,6 +101,44 @@
           </form>
         </section>
         <section id="ptab-cmd" hidden>
+          <div class="rc-card" id="ccTools">
+            <div class="cc-bar">
+              <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c2 0 2-2 1-3s0-3 2-3h2c6 0 5-12-5-12Z"/><circle cx="8" cy="9" r="1"/><circle cx="12" cy="7" r="1"/><circle cx="16" cy="10" r="1"/></svg>彩色文字</h2>
+              <code>/chatcolor</code>
+              <button type="button" id="ccEnable" role="switch" aria-checked="true" aria-label="显示彩色文字"></button>
+            </div>
+            <p id="ccDisabled" hidden></p>
+            <div id="ccEditor">
+              <div class="cc-preview"><div id="ccPreview" dir="auto"></div></div>
+              <div class="cc-bar">
+                <div class="cc-modes" role="group" aria-label="颜色模式">
+                  <button id="ccSolid" aria-pressed="false">单色</button>
+                  <button id="ccGradient" aria-pressed="true">RGB 渐变</button>
+                </div>
+                <div id="ccActions">
+                  <button id="ccReverse" title="反转渐变方向" aria-label="反转渐变方向"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18l-5-5M21 16H3l5 5"/></svg></button>
+                  <button id="ccAdd">＋ 添加颜色</button>
+                </div>
+              </div>
+              <div id="ccStrip" aria-hidden="true"></div>
+              <div id="ccStops"></div>
+              <div id="ccPalette" role="group" aria-label="16 个快捷色" hidden></div>
+              <label for="ccText">文字内容</label>
+              <input id="ccText" placeholder="输入文字，实时预览配色" autocomplete="off">
+              <p id="ccError" role="alert" hidden></p>
+              <div class="cc-bar cc-output">
+                <code id="ccCode" aria-label="生成的色码"></code>
+                <button id="ccCopy">复制</button>
+                <button class="primary" id="ccInsert">插入聊天</button>
+              </div>
+            </div>
+            <details id="ccHelp">
+              <summary>色码与指令用法</summary>
+              <p><code>/chatcolor choose</code> 打开单色色板。<code>&amp;0</code> 至 <code>&amp;f</code> 为快捷色，<code>&amp;#ff8855</code> 为自定义 RGB，<code>&amp;&amp;</code> 显示一个 &amp;。</p>
+              <p><code>/chatcolor gradient</code> 打开渐变编辑器，支持 2 至 8 色。也可以直接在消息里输入 <code>&lt;gradient:#818cf8:#2dd4bf&gt;你好世界&lt;/gradient&gt;</code>。</p>
+              <p><code>/chatcolor on</code> 和 <code>/chatcolor off</code> 控制本页后续消息的颜色显示。插入后仍需在聊天中发送。</p>
+            </details>
+          </div>
           <div class="rc-card">
             <div class="rc-line"><h2>我的屏蔽列表</h2><button id="blocksGo">查看名单</button></div>
             <div class="rc-line"><input id="blockNick" aria-label="屏蔽对象" placeholder="用户昵称"><button id="blockGo">屏蔽</button><button id="unblockGo">取消屏蔽</button></div>
