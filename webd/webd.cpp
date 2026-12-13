@@ -802,6 +802,7 @@ public:
                               const std::string& reason) override {
         SendLine("SEARCH_ERROR\t" + requestId + "\t" + dchat::Base64Encode(reason));
     }
+    void OnActiveRoomRemoved() override { SendLine("CLEAR"); }
     void OnHistoryOpened(const std::string& roomId, unsigned long long seq) override {
         SendLine("SEARCH_OPENED\t" + roomId + "\t" + std::to_string(seq));
         SendLine("CLEAR");
@@ -1171,7 +1172,8 @@ const char* kIndexHtml = R"HTML(<!doctype html>
 <link rel="stylesheet" href="/assets/components.css">
 
 <link rel="stylesheet" href="/assets/markdown.css">
-<link rel="stylesheet" href="/assets/chat/page.css"></head><body class="auth-checking">
+<link rel="stylesheet" href="/assets/chat/page.css">
+<link rel="stylesheet" href="/assets/chat/panel.css"></head><body class="auth-checking">
 <header>
   <button id="menu" title="会话列表" aria-label="打开会话列表" aria-expanded="false" aria-controls="rooms"><svg class="icon"><use href="/assets/icons.svg#i-menu"/></svg></button>
   <b>DChat</b><span class="brand-note">Beyond Conversation.</span><span id="state" role="status">未连接</span>
@@ -1185,7 +1187,7 @@ const char* kIndexHtml = R"HTML(<!doctype html>
   <nav id="appRail" aria-label="主要导航">
     <button id="profileTrigger" class="rail-mark" aria-label="个人信息与设置" aria-expanded="false" aria-controls="profileMenu" title="个人信息与设置">D</button>
     <a class="rail-item active" href="/chat" title="聊天" aria-label="聊天" aria-current="page"><svg class="icon"><use href="/assets/icons.svg#i-chat"/></svg></a>
-    <button id="btnPanel" class="rail-item" title="房间与成员" aria-label="房间与成员"><svg class="icon"><use href="/assets/icons.svg#i-grid"/></svg></button>
+    <button id="btnPanel" class="rail-item" title="房间中心" aria-label="房间中心"><svg class="icon"><use href="/assets/icons.svg#i-grid"/></svg></button>
     <a id="rset" class="rail-item u-inline-3" href="#" title="房间设置" aria-label="房间设置"><svg class="icon"><use href="/assets/icons.svg#i-settings"/></svg></a>
     <a id="botlink" class="rail-item u-inline-4" href="#" title="群机器人" aria-label="群机器人"><svg class="icon"><use href="/assets/icons.svg#i-grid"/></svg></a>
     <a id="adminlink" class="rail-item u-inline-5" href="/admin" title="服务器管理" aria-label="服务器管理"><svg class="icon"><use href="/assets/icons.svg#i-shield"/></svg></a>
@@ -1294,95 +1296,8 @@ const char* kIndexHtml = R"HTML(<!doctype html>
 <script src="/assets/chat/voice-transcript.js"></script>
 <script src="/assets/chat/message-search.js"></script>
 <script src="/assets/chat/markdown-editor.js"></script>
-<!-- ==================== 房间面板 / 语音 / 指令面板 ==================== -->
-<link rel="stylesheet" href="/assets/chat/panel.css">
-<div id="rpanel"><div class="sheet" role="dialog" aria-modal="true" aria-label="房间与成员操作">
-  <div class="tabs">
-    <button data-tab="find" class="on">搜索</button>
-    <button data-tab="create">建群</button>
-    <button data-tab="members">成员</button>
-    <button data-tab="online">在线</button>
-    <button data-tab="account">账号</button>
-    <button data-tab="manage">管理</button>
-    <button data-tab="cmd">指令</button>
-    <span class="u-inline-10"></span>
-    <button id="rclose" class="ghost">关闭</button>
-  </div>
-  <div class="pbody" id="ptab-find">
-    <input id="findKw" placeholder="群关键词（群必须开了「向公众展示」才搜得到）">
-    <div class="u-inline-11"></div>
-    <button class="u-inline-12" id="findGo">搜索</button>
-    <div id="findList"></div>
-  </div>
-  <div class="pbody u-inline-13" id="ptab-create">
-    <input id="newId" placeholder="群 ID（3-16 位小写字母/数字/_/-）">
-    <div class="u-inline-14"></div>
-    <input id="newName" placeholder="群名称">
-    <div class="u-inline-15"></div>
-    <button class="u-inline-16" id="createGo">创建</button>
-    <div class="tip">ID 建好不能改；名称以后能在「房间设置」里改。</div>
-  </div>
-  <div class="pbody u-inline-17" id="ptab-members">
-    <button class="u-inline-18" id="membersGo">刷新成员表</button>
-    <div id="memberList"></div>
-  </div>
-  <div class="pbody u-inline-19" id="ptab-online">
-    <div class="tip">在线的人（不含自己）。点「私聊」开一个一对一会话。</div>
-    <div id="onlineList"></div>
-  </div>
-  <div class="pbody u-inline-20" id="ptab-account">
-    <h4>改密码（改的是你自己这个账号）</h4>
-    <input type="password" id="cpNew" placeholder="新密码" autocomplete="new-password">
-    <div class="u-inline-21"></div>
-    <input type="password" id="cpNew2" placeholder="再输一次" autocomplete="new-password">
-    <div class="u-inline-22"></div>
-    <button class="u-inline-23" id="cpGo">修改密码</button>
-    <div class="tip">
-      密码强度由服务器校验（太短会被拒）。<br>
-      ⚠️ 当前站点是 <b>http</b>，密码在网络上不加密；改完会清掉本机记住的账号，
-      下次要用新密码重新登录。
-    </div>
-  </div>
-  <div class="pbody u-inline-24" id="ptab-manage">
-    <h4>群公告</h4>
-    <input id="annText" placeholder="留空 = 查看；填内容 = 设为公告">
-    <div class="u-inline-25"></div>
-    <button class="u-inline-26" id="annGo">设置公告</button>
-    <h4>入群申请</h4>
-    <button class="u-inline-27" id="auditGo">刷新待审</button>
-    <div id="pendingList"></div>
-    <h4>我</h4>
-    <input id="nickText" placeholder="群昵称（只在这个群显示）">
-    <div class="u-inline-28"></div>
-    <button class="u-inline-29" id="nickGo">改群昵称</button>
-    <h4>危险操作</h4>
-    <button class="u-inline-30" id="leaveGo">退出当前群</button>
-    <div class="u-inline-31"></div>
-    <button class="u-inline-32" id="deleteGo">解散当前群（仅群主）</button>
-    <div class="tip" id="manageTip"></div>
-  </div>
-  <div class="pbody u-inline-33" id="ptab-cmd">
-    <div class="tip">客户端指令的图形入口。管理员指令要 op 身份，服务器会再校验一次。</div>
-    <h4>玩家管理（op）</h4>
-    <input id="cmdNick" placeholder="昵称">
-    <div class="u-inline-34"></div>
-    <div class="u-inline-35"><button class="u-inline-36" id="cmdBan">封禁</button>
-    <button class="u-inline-37" id="cmdKick">踢出</button>
-    <button class="u-inline-38" id="cmdUnban">解封</button></div>
-    <h4>公告 / 管理员</h4>
-    <input id="cmdSay" placeholder="全服公告内容">
-    <div class="u-inline-39"></div>
-    <div class="u-inline-40"><button class="u-inline-41" id="cmdSayGo">发公告</button>
-    <button class="u-inline-42" id="cmdOps">看管理员</button></div>
-    <h4>黑名单</h4>
-    <input id="blockNick" placeholder="昵称">
-    <div class="u-inline-43"></div>
-    <div class="u-inline-44"><button class="u-inline-45" id="blockGo">屏蔽</button>
-    <button class="u-inline-46" id="unblockGo">取消屏蔽</button>
-    <button class="u-inline-47" id="blocksGo">看名单</button></div>
-    <div class="tip" id="cmdTip"></div>
-  </div>
-</div></div>
+__ROOM_CENTER__
+<script src="/assets/chat/center.js"></script>
 <script src="/assets/chat/extra.js"></script>
 </body></html>
 )HTML";
@@ -1818,6 +1733,7 @@ std::string FillPage(const char* page, const std::string& roomId) {
             at = html.find(token, at + value.size());
         }
     };
+    if (page == kIndexHtml) replaceAll("__ROOM_CENTER__", dchat::web::chat_center_html);
     replaceAll("__ROOM_ID__", roomId);
     replaceAll("__ADMIN_ENABLED__", g_config.adminPort > 0 ? "true" : "false");
     // 上传上限放进页面，页面上的提示文字和前端那道预检才和服务器一致
@@ -2287,7 +2203,8 @@ void ServeConnection(dchat::sock::Handle handle) {
         if (isRoomPath && segments.size() == 1) {
             // /room 单独访问：当成首页（没指定哪个房间）
             reply("200 OK", "text/html; charset=utf-8", FillPage(kIndexHtml, ""));
-        } else if (isRoomPath && segments.size() == 2 && IsWebRoomId(segments[1])) {
+        } else if (isRoomPath && (segments.size() == 2 ||
+                   (segments.size() == 3 && segments[2] == "center")) && IsWebRoomId(segments[1])) {
             reply("200 OK", "text/html; charset=utf-8", FillPage(kIndexHtml, segments[1]));
         } else if (isRoomPath && segments.size() == 3 && segments[2] == "settings" &&
                    IsWebRoomId(segments[1])) {

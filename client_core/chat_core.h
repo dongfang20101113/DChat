@@ -12,6 +12,8 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "files.h"
@@ -102,6 +104,8 @@ public:
     virtual void OnMessageSearchError(const std::string& requestId, const std::string& reason) {
         (void)requestId; (void)reason;
     }
+    // The server moved this connection back to the lobby after membership ended.
+    virtual void OnActiveRoomRemoved() {}
     virtual void OnHistoryOpened(const std::string& roomId, unsigned long long seq) {
         (void)roomId; (void)seq;
     }
@@ -284,7 +288,13 @@ private:
     bool pendingRegister_ = false;
     // ---- 多会话状态 ----
     std::vector<RoomInfo> rooms_;
+    std::unordered_set<std::string> listedRoomIds_;
     std::vector<MemberInfo> members_;
+    std::unordered_map<std::string, std::size_t> memberIndex_;
+    void ClearMembers() {
+        members_.clear();
+        memberIndex_.clear();
+    }
     std::vector<GroupHit> groupHits_;
     // 列表版本号（见头文件里的访问器）
     unsigned groupHitsVersion_ = 0;

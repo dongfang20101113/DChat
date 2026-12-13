@@ -1,5 +1,6 @@
 #include "chat_core.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -279,7 +280,7 @@ void ChatCore::HandleLine(const std::string& line) {
         unsigned long long seq = 0;
         if (ParseUint64(words[1], &seq)) {
             currentRoom_ = words[0];
-            members_.clear();
+            ClearMembers();
             ForgetDisplayedHistory(currentRoom_);
             if (delegate_) delegate_->OnHistoryOpened(currentRoom_, seq);
         }
@@ -754,7 +755,7 @@ bool ChatCore::SwitchRoom(const std::string& id) {
         return false;
     }
     currentRoom_ = id;
-    members_.clear();  // 成员表按房间来，切了就等新的 RMEMBERS 填
+    ClearMembers();  // 成员表按房间来，切了就等新的 RMEMBERS 填
     Notice("已切换到「" + ((room != nullptr && !room->name.empty()) ? room->name : id) +
                "」，之后的发言都发到这里");
     return true;
@@ -807,11 +808,29 @@ bool ChatCore::HandleRoomLine(const std::string& command, const std::vector<std:
             room.members = std::atoi(words[3].c_str());
             room.maxMembers = std::atoi(words[4].c_str());
             room.myRole = words[5];
+            listedRoomIds_.insert(room.id);
+            if (const auto* previous = FindRoom(room.id)) room.listed = previous->listed;
             UpsertRoom(room);
         }
         return true;
     }
     if (command == "ROOMLIST_END") {
+        // Only a complete snapshot containing the lobby can remove rooms.
+        // RINFO and individual member changes are incremental updates.
+        if (listedRoomIds_.count("hall")) {
+            rooms_.erase(std::remove_if(rooms_.begin(), rooms_.end(), [this](const RoomInfo& room) {
+                return !listedRoomIds_.count(room.id);
+            }), rooms_.end());
+            if (!currentRoom_.empty() && !FindRoom(currentRoom_)) {
+                currentRoom_ = "hall";
+                ClearMembers();
+                pending_.clear();
+                ForgetDisplayedHistory("hall");
+                if (delegate_) delegate_->OnActiveRoomRemoved();
+                SwitchRoom("hall");
+            }
+        }
+        listedRoomIds_.clear();
         // 列表发完了。第一次登录时落到大厅，别让用户对着空会话发呆。
         if (currentRoom_.empty() && !rooms_.empty()) {
             SwitchRoom(rooms_.front().id);
@@ -834,7 +853,7 @@ bool ChatCore::HandleRoomLine(const std::string& command, const std::vector<std:
             room.joinMode = words[7];
             room.listed = (words[8] == "1");
             UpsertRoom(room);
-            if (room.id == currentRoom_) members_.clear();  // 紧跟着就是新的成员表
+            if (room.id == currentRoom_) ClearMembers();  // 紧跟着就是新的成员表
         }
         return true;
     }
@@ -875,7 +894,11 @@ bool ChatCore::HandleRoomLine(const std::string& command, const std::vector<std:
             member.nick = words[1];
             member.role = words[2];
             if (words.size() > 3) member.display = DecodeB64(words[3]);
-            members_.push_back(member);
+            // Nickname changes arrive as a single RMEMBERS row, without a new RINFO.
+            if (!currentRoom_.empty() && words[0] != currentRoom_) return true;
+            const auto entry = memberIndex_.emplace(member.nick, members_.size());
+            if (entry.second) members_.push_back(member);
+            else members_[entry.first->second] = member;
         }
         return true;
     }
@@ -953,7 +976,7 @@ bool ChatCore::HandleRoomLine(const std::string& command, const std::vector<std:
             UpsertRoom(room);
             if (words.size() >= 3 && words[2] == "1") {
                 currentRoom_ = words[0];
-                members_.clear();
+                ClearMembers();
                 Notice("已切换到私聊：" + words[1]);
             } else {
                 Notice("私聊已建立：" + words[1] + "（" + words[0] + "），/open " + words[0] + " 切过去");
