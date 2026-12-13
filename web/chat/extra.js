@@ -171,9 +171,49 @@ function renderPending(rows) {
 }
 
 // ---- 指令面板（走和聊天框完全相同的路径，权限由服务器判）----
-q('cmdBan').addEventListener('click', () => { const n = q('cmdNick').value.trim(); if (n) send('INPUT\t/ban ' + n); });
-q('cmdKick').addEventListener('click', () => { const n = q('cmdNick').value.trim(); if (n) send('INPUT\t/kick ' + n); });
-q('cmdUnban').addEventListener('click', () => { const n = q('cmdNick').value.trim(); if (n) send('INPUT\t/unban ' + n); });
+const banLength = q('banLength'), banCustom = q('banCustom');
+function showBanResult(text, error = false) {
+  q('banResult').classList.toggle('error', error);
+  q('banResult').textContent = text;
+}
+banLength.addEventListener('change', () => {
+  banCustom.hidden = q('banHint').hidden = banLength.value !== 'custom';
+  if (!banCustom.hidden) banCustom.focus();
+  showBanResult('');
+});
+function moderation(action) {
+  const nick = q('cmdNick').value.trim();
+  if (action !== 'bans' && (!nick || /\s/.test(nick))) {
+    showBanResult('请填写一个完整昵称，不含空格。',true);
+    q('cmdNick').focus();
+    return;
+  }
+  let line = '/' + action + (action === 'bans' ? '' : ' ' + nick);
+  if (action === 'ban') {
+    const permanent = banLength.value === 'permanent';
+    if (!permanent) {
+      const value = banLength.value === 'custom' ? banCustom.value.trim().toLowerCase() : banLength.value;
+      const units = {w:604800,d:86400,h:3600,m:60,s:1};
+      let seconds = 0;
+      if (/^(?:[0-9]{1,9}[wdhms])+$/.test(value)) {
+        for (const [,n,unit] of value.matchAll(/([0-9]+)([wdhms])/g)) seconds += Number(n) * units[unit];
+      }
+      if (!seconds || seconds > 2147483647) {
+        showBanResult('请输入有效时长，例如 30m 或 1h30m。',true);
+        banCustom.focus();
+        return;
+      }
+      line += ' ' + value;
+      const until = new Date(Date.now() + seconds * 1000).toLocaleString();
+      if (!confirm('封禁「' + nick + '」' + value + '？预计于 ' + until + ' 自动解封。')) return;
+    } else if (!confirm('永久封禁「' + nick + '」？需要管理员手动解封。')) return;
+  }
+  if (!send('INPUT\t' + line)) { showBanResult('连接已断开，请稍后重试。',true); return; }
+  showBanResult('正在等待服务器确认…');
+}
+for (const action of ['Ban','Kick','Unban','Bans']) {
+  q('cmd' + action).addEventListener('click', () => moderation(action.toLowerCase()));
+}
 q('cmdSayGo').addEventListener('click', () => { const t = q('cmdSay').value.trim(); if (t) send('INPUT\t/say ' + t); });
 q('cmdOps').addEventListener('click', () => send('INPUT\t/ops'));
 q('blockGo').addEventListener('click', () => { const n = q('blockNick').value.trim(); if (n) send('INPUT\t/block ' + n); });

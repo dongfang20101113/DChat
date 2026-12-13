@@ -114,5 +114,15 @@ body.center-open #login{z-index:70}
   .prow{gap:8px}
   .prow:has(button+button) .g{flex-basis:calc(100% - 44px)}
 }
+#roomCenter .rc-moderation label{margin:0}
+.rc-moderation select{flex:1;min-width:90px;background:var(--bg)}
+#ptab-cmd .rc-moderation input{flex:2;min-width:145px}
+#roomCenter #banResult:empty{display:none}
+#roomCenter #banResult.error{color:var(--danger)}
+@media(max-width:560px){
+  #ptab-cmd .rc-moderation input{order:1;flex-basis:100%}
+  #ptab-cmd .rc-moderation{gap:7px}
+  #ptab-cmd .rc-moderation select{min-width:82px;padding-inline:5px}
+}
 .row.mention{border-left:3px solid var(--warning);padding-left:7px}
 .row.mention .nick{color:var(--warning)}
