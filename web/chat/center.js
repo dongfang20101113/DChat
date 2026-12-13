@@ -74,6 +74,7 @@ window.DChatCenter = (() => {
     q('cmdNick').value = q('banCustom').value = '';
     q('banLength').value = '1h';
     q('banCustom').hidden = q('banHint').hidden = true;
+    q('myAppList').replaceChildren();
     q('pendingList').replaceChildren();
     q('memberList').replaceChildren();
     window.DChatRoomBot.reset();

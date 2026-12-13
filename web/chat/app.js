@@ -186,6 +186,7 @@ function prepareFileLink(a, id, name) {
     send('INPUT\t/get ' + id);
   });
 }
+let confirmedRoom = ''; // Set only after the gateway finishes the active room snapshot.
 let roomBuf = [];      // 正在收的一批会话
 let currentRoom = '';  // 网关告诉我们"当前在哪个会话"
 
@@ -320,6 +321,8 @@ function goRoom(id, push) {
   rememberScroll();
   saveDraft();
   wantRoom = id;
+  changeDraftRoom(id);
+  window.DChatAppLinks.refresh();
   if (window.DChatMessageSearch) window.DChatMessageSearch.onRoomChanged();
   updateUnreadIndicator();
   if (push) history.pushState({room: id}, '', '/room/' + encodeURIComponent(id));
@@ -687,7 +690,9 @@ function appendMessage(msg) {
     try { if (onlyAttachment[2]) name = decodeURIComponent(onlyAttachment[2]); } catch (_) {}
     if (IMG_NAME_RE.test(name)) d.classList.add('image-only');
   }
-  renderRichBody(body, msg.text);
+  const shared = window.DChatAppLinks.extract(msg.text || '');
+  renderRichBody(body, shared.text);
+  window.DChatAppLinks.append(body,shared.links,msg.own);
   d.appendChild(meta);
   d.appendChild(body);
   appendRow(d, true, !!msg.own);
@@ -924,7 +929,9 @@ function connect(host, user, pass, reg) {
                        own: f[f.length - 2] === '1', atMe: f[f.length - 1] === '1'});
         break;
       }
-      case 'SEND_ACK': sendState.ack(f[1]); break;
+      case 'APP_LIST': window.DChatAppLinks.list(f.slice(1)); break;
+      case 'APP_REVOKED': window.DChatAppLinks.revoked(f[1],f[2] === '1'); break;
+      case 'SEND_ACK': sendState.ack(f[1]); window.DChatAppLinks.refresh(); break;
       case 'SEND_FAIL': sendState.fail(f[1], f.slice(2).join('\t')); break;
       // ---- 左侧会话选择器：网关每秒比对一次，变了才推 ----
       case 'ROOMS':
@@ -935,13 +942,14 @@ function connect(host, user, pass, reg) {
           history.replaceState({room:wantRoom}, '', '/room/' + encodeURIComponent(wantRoom));
           syncRoomLink();
         }
+        confirmedRoom = '';
         roomBuf = [];
         currentRoom = f[2] || '';
         updateUnreadIndicator();
         if (loggedIn) changeDraftRoom(viewRoom());
         break;
       case 'ROOM':    roomBuf.push(f); break;
-      case 'ROOMS_END': renderRooms(); window.DChatCenter?.rooms(); break;
+      case 'ROOMS_END': confirmedRoom = currentRoom; renderRooms(); window.DChatCenter?.rooms(); window.DChatAppLinks.refresh(); break;
       // 切房清屏：网关在 /open 时发这个，避免上一个房间的消息留在屏幕上
       case 'CLEAR':
         window.DChatMiniApp.stop();
@@ -1105,7 +1113,7 @@ function connect(host, user, pass, reg) {
     sendState.disconnect();
     ws = null;
     loggedIn = false;
-    currentRoom = '';
+    currentRoom = confirmedRoom = '';
     roomBuf = [];
     window.DChatCenter?.offline();
     setState('已断开', false);
@@ -1267,11 +1275,12 @@ const sendState = window.DChatSendState.create((state, pending, reason) => {
   }
 });
 
-function sendChatText(mode, text) {
+function sendChatText(mode, text, apps) {
   const room = viewRoom() || 'hall';
   const pending = sendState.begin(room, mode, text);
   if (!pending) return;
-  if (!send('SEND\t' + pending.id + '\t' + mode + '\t' + text))
+  const header = (apps ? 'SEND_APP' : 'SEND') + '\t' + pending.id + '\t' + mode + '\t';
+  if (!send(header + (apps ? room + '\t' + apps + '\t' : '') + text))
     sendState.fail(pending.id, '连接不可用，草稿已保留');
 }
 
@@ -1281,13 +1290,41 @@ function sendChatText(mode, text) {
  */
 async function submit() {
   if (sending || sendState.current()) return;
+  const room = viewRoom();
+  const markdown = window.DChatMarkdown?.active();
+  const draft = markdown ? window.DChatMarkdown.value().trim() : composerText();
+  if (!draft) return;
+  let apps;
+  sending = true;
+  try {
+    // Sidebar selection is optimistic. Wait for the gateway before uploading
+    // bytes or deciding whether this is a group, a direct chat or the lobby.
+    if (room && loggedIn && confirmedRoom !== room) {
+      const socket = ws;
+      const until = performance.now() + 4000;
+      while (confirmedRoom !== room && performance.now() < until &&
+             room === viewRoom() && loggedIn && ws === socket)
+        await new Promise(resolve => setTimeout(resolve,50));
+      if (room !== viewRoom() || socket !== ws || !loggedIn) return;
+      if (confirmedRoom !== room) throw new Error('会话尚未就绪，请稍后重试。');
+    }
+    apps = await window.DChatAppLinks.prepare(draft,markdown);
+  } catch (error) {
+    add('err',error.message);
+    return;
+  } finally { sending = false; }
+  if (room !== viewRoom() || markdown !== window.DChatMarkdown?.active() ||
+      draft !== (markdown ? window.DChatMarkdown.value().trim() : composerText())) {
+    add('err','草稿或房间已变化，请重新确认发送。');
+    return;
+  }
   if (window.DChatMarkdown && window.DChatMarkdown.active()) {
     const text = window.DChatMarkdown.value().trim();
     if (!text) return;
     if (!loggedIn || !ws || ws.readyState !== WebSocket.OPEN) {
       add('err', '连接不可用，Markdown 草稿已保留'); saveDraft(); return;
     }
-    sendChatText('markdown', text);
+    sendChatText('markdown', text, apps);
     return;
   }
   const raw = composerText();
@@ -1304,7 +1341,9 @@ async function submit() {
       for (const token of tokens) {
         const info = stagedFiles.get(token[1]);
         if (!info) { text = text.replace(token[0], ''); continue; }
+        if (room !== viewRoom()) return;
         const result = await uploadStagedWithRetry(info);
+        if (room !== viewRoom()) return;
         if (!result.id) {
           add('err', '上传失败：' + info.name + '（' + (result.error || '未收到确认') + '），消息与附件仍在输入框中');
           return;
@@ -1328,7 +1367,7 @@ async function submit() {
     if (!send('INPUT\t' + text)) { add('err', '指令发送失败，草稿已保留'); saveDraft(); return; }
     clearComposer(); saveDraft();
   } else {
-    sendChatText('plain', text);
+    sendChatText('plain', text, apps);
   }
 }
 const roomsEl = document.getElementById('rooms');
@@ -1540,6 +1579,7 @@ function stageFile(f) {
   chip.dataset.name = name;
   chip.title = name + '（退格键可以删掉）';
   if (window.DChatMiniApp.isHtml(name)) {
+    window.DChatAppLinks.attach(chip,f);
     chip.appendChild(document.createTextNode('HTML 小程序'));
   } else if (/^image\//.test(f.type || '') || /\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(name)) {
     const img = document.createElement('img');
