@@ -5,6 +5,7 @@ function(dchat_embed_web_assets output)
         home/index.html home/page.css home/page.js home/sky.js home/mark.svg home/star.js
         shared/markdown.js shared/markdown.css
         shared/tokens.css shared/base.css shared/components.css shared/theme.js shared/auth.js shared/icons.svg
+        plaza/index.html plaza/page.js plaza/page.css
         chat/shared-app.html chat/shared-app.js chat/shared-app.css chat/app-links.js
         chat/miniapp-runner.html chat/miniapp.js chat/miniapp.css
         chat/center.html chat/center.js chat/room-bot.js chat/room-bot.css chat/chat-color.js chat/color-tools.js chat/color-tools.css

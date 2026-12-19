@@ -1,7 +1,8 @@
 .msg:has(.mini-card){min-width:min(100%,350px);max-width:min(100%,740px)}
 .msg.app-open{width:min(100%,740px);flex:none}
 #appShareNotice[hidden]{display:none}
-#appShareNotice{display:flex;align-items:center;gap:7px;font-size:12px;line-height:1.6;color:var(--text-secondary)}
+#appShareNotice label{display:flex;align-items:center;gap:6px}
+#appShareNotice{display:flex;flex-wrap:wrap;align-items:center;gap:7px;font-size:12px;line-height:1.6;color:var(--text-secondary)}
 #appShareNotice input{flex:none;accent-color:var(--accent);width:16px;height:16px;margin:0}
 #myAppList:not(:empty){margin-top:12px;color:var(--text-secondary);font-size:13px}
 #roomCenter #myAppList button{min-height:34px;padding:6px 9px}

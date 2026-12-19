@@ -481,13 +481,13 @@ public:
             }
             return;
         }
-        if (command == "send" || command == "send_app") {
+        if (command == "send" || command == "send_app" || command == "send_listed") {
             const std::size_t first = rest.find('\t');
             const std::size_t second = first == std::string::npos ? first : rest.find('\t', first + 1);
             const std::string id = rest.substr(0, first);
             const std::string mode = first == std::string::npos ? std::string() :
                 rest.substr(first + 1, second == std::string::npos ? second : second - first - 1);
-            const bool share = command == "send_app";
+            const bool share = command != "send";
             const auto third = !share || second == std::string::npos ? std::string::npos : rest.find('\t',second+1);
             const auto last = third == std::string::npos ? std::string::npos : rest.find('\t',third+1);
             const auto split = share ? last : second;
@@ -542,7 +542,7 @@ public:
                         fail("每次最多分享 8 个 HTML，合计不超过 1 MiB"); return;
                     }
                     const std::string token = RandomWebId();
-                    if (!pending->Add(room,core_->SelfNick(),token,std::string(bytes.begin(),bytes.end()))) {
+                    if (!pending->Add(room,core_->SelfNick(),token,std::string(bytes.begin(),bytes.end()),command == "send_listed")) {
                         fail("公开链接创建失败，请检查内容或撤销不用的链接以释放空间"); return;
                     }
                     body += "\n" + origin_ + "/room/" + room + "/" + token;
@@ -1282,6 +1282,7 @@ const char* kIndexHtml = R"HTML(<!doctype html>
     <a id="rset" class="rail-item u-inline-3" href="#" title="房间设置" aria-label="房间设置"><svg class="icon"><use href="/assets/icons.svg#i-settings"/></svg></a>
     <a id="adminlink" class="rail-item u-inline-5" href="/admin" title="服务器管理" aria-label="服务器管理"><svg class="icon"><use href="/assets/icons.svg#i-shield"/></svg></a>
     <span class="rail-spacer"></span>
+    <a class="rail-item" href="/apps" title="小程序广场" aria-label="小程序广场" target="_blank" rel="noopener"><svg class="icon" viewBox="0 0 24 24"><path stroke="currentColor" stroke-width="1.8" fill="none" d="M3 3h7v7H3zM14 14h7v7h-7zM3 14h7v7H3zM14 6.5h7M17.5 3v7"/></svg></a>
     <a class="rail-item" href="/download" title="下载客户端" aria-label="下载客户端"><svg class="icon"><use href="/assets/icons.svg#i-download"/></svg></a>
   </nav>
   <aside id="rooms" aria-label="会话列表"><div class="sidebar-heading">会话</div><div id="roomItems"></div></aside>
@@ -1324,7 +1325,10 @@ const char* kIndexHtml = R"HTML(<!doctype html>
   <button class="ghost" id="mic" disabled title="按住说话（点一下开始，再点一下发送）" aria-label="录制语音"><svg class="icon"><use href="/assets/icons.svg#i-mic"/></svg></button>
   <button id="send" disabled>发送</button>
   </div>
-  <label id="appShareNotice" hidden><input id="sharePublic" type="checkbox" checked>生成公开链接，任何拿到链接的人都可免登录运行</label>
+  <div id="appShareNotice" hidden>
+    <label><input id="sharePublic" type="checkbox" checked>生成公开链接，任何人可免登录运行</label>
+    <label><input id="shareListed" type="checkbox" checked>同时展示在小程序广场</label>
+  </div>
   <div id="sendStatus" role="status" aria-live="polite"></div>
 </footer>
   </section>
@@ -2077,6 +2081,35 @@ void ServeConnection(dchat::sock::Handle handle) {
         const auto begin = at + name.size() + 3;
         return Trim(request.substr(begin,request.find("\r\n",begin)-begin));
     };
+    if (route == "/apps" || route == "/apps/catalog" || route == "/apps/activity") {
+        if (route == "/apps/activity") {
+            const auto host = starHeader("host"), origin = starHeader("origin");
+            const auto event = starHeader("x-app-event");
+            if (method != "POST" || host.empty() ||
+                (origin != "https://"+host && origin != "http://"+host) ||
+                (event!="open" && event!="engaged")) {
+                reply("403 Forbidden","text/plain","Forbidden");
+            } else {
+                appShares.Activity(starHeader("x-app-id"),starHeader("x-app-visitor"),event=="engaged");
+                reply("204 No Content","text/plain","");
+            }
+        } else if (method!="GET" && method!="HEAD") {
+            reply("405 Method Not Allowed","text/plain","Method not allowed");
+        } else if (route == "/apps") {
+            reply("200 OK","text/html; charset=utf-8",dchat::web::plaza_index_html);
+        } else {
+            std::string json="[";
+            for (const auto& item : appShares.Gallery()) {
+                if (json.size()>1) json+=",";
+                json+="{\"path\":"+JsonString(item.path)+",\"title\":"+JsonString(item.title)+
+                      ",\"created\":"+std::to_string(item.created)+",\"visitors\":"+std::to_string(item.visitors)+
+                      ",\"engaged\":"+std::to_string(item.engaged)+",\"returning\":"+std::to_string(item.returning)+"}";
+            }
+            reply("200 OK","application/json; charset=utf-8",json+"]");
+        }
+        dchat::sock::Close(handle);
+        return;
+    }
     auto starEnabled = [&] {
         return dchat::star::Enabled(starHeader("host"), starHeader("x-forwarded-proto") == "https");
     };

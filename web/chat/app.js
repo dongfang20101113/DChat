@@ -1279,8 +1279,8 @@ function sendChatText(mode, text, apps) {
   const room = viewRoom() || 'hall';
   const pending = sendState.begin(room, mode, text);
   if (!pending) return;
-  const header = (apps ? 'SEND_APP' : 'SEND') + '\t' + pending.id + '\t' + mode + '\t';
-  if (!send(header + (apps ? room + '\t' + apps + '\t' : '') + text))
+  const header = (apps ? apps.op : 'SEND') + '\t' + pending.id + '\t' + mode + '\t';
+  if (!send(header + (apps ? room + '\t' + apps.data + '\t' : '') + text))
     sendState.fail(pending.id, '连接不可用，草稿已保留');
 }
 
