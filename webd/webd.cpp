@@ -62,6 +62,7 @@ using dchat::web::SafeReleaseName;
 #include "file_transfer.h"
 #include "protocol.h"
 #include "crypto.h"
+#include "crypto_backend.h"
 #include "socket_util.h"
 #include "web_assets.h"
 #include "../plugins/dsh-bot/ui_page.h"
@@ -2109,24 +2110,47 @@ void ServeConnection(dchat::sock::Handle handle) {
         const auto begin = at + name.size() + 3;
         return Trim(request.substr(begin,request.find("\r\n",begin)-begin));
     };
-    if (route == "/glimmer" || route == "/glimmer.html") {
+    const bool tidal_game = route == "/tides" || route == "/tides.html";
+    if (tidal_game || route == "/glimmer" || route == "/glimmer.html") {
         if (method != "GET" && method != "HEAD") {
             reply("405 Method Not Allowed","text/plain","Method not allowed");
         } else {
             // The same self-contained file is playable online and downloadable.
-            // Sandbox this route only. It never needs credentials or a network.
-            const auto& doc=dchat::web::glimmer_index_html;
-            const std::string disposition=route=="/glimmer.html"
-                ? "Content-Disposition: attachment; filename=\"Glimmer-Island.html\"\r\n" : "";
+            // Only the trusted, compiled-in campaign needs a real origin for local saves.
+            const std::string_view doc = tidal_game ? dchat::web::tides_index_html : dchat::web::glimmer_index_html;
+            // Pin the scripts of the immutable first-party document, never uploaded HTML.
+            static const std::string tides_scripts = []() -> std::string {
+                std::string_view page = dchat::web::tides_index_html;
+                std::string hashes;
+                for (;;) {
+                    const auto start = page.find("<script>");
+                    if (start == std::string_view::npos) break;
+                    page.remove_prefix(start + 8);
+                    const auto end = page.find("</script>");
+                    std::vector<unsigned char> digest;
+                    if (end == std::string_view::npos ||
+                        !dchat::BackendSha256(reinterpret_cast<const unsigned char*>(page.data()), end, &digest))
+                        return "'none'";
+                    hashes += "'sha256-" + dchat::Base64Encode(digest.data(), digest.size()) + "' ";
+                    page.remove_prefix(end + 9);
+                }
+                return hashes.empty() ? "'none'" : hashes;
+            }();
+            const std::string policy = tidal_game
+                ? "default-src 'none'; script-src " + tides_scripts + "; "
+                : "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; ";
+            const std::string disposition = route == "/tides.html"
+                ? "Content-Disposition: attachment; filename=\"Glimmer-Tides.html\"\r\n"
+                : route == "/glimmer.html" ? "Content-Disposition: attachment; filename=\"Glimmer-Island.html\"\r\n" : "";
             const std::string head="HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
                 "Cache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\n"
                 "Referrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n"
-                "Content-Security-Policy: sandbox allow-scripts; default-src 'none'; "
-                "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; "
+                "Content-Security-Policy: " + policy +
+                "style-src 'unsafe-inline'; img-src data:; "
                 "connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n"
-                +disposition+"Content-Length: "+std::to_string(sizeof(doc)-1)+"\r\nConnection: close\r\n\r\n";
+                +disposition+"Content-Length: "+std::to_string(doc.size())+"\r\nConnection: close\r\n\r\n";
             SendAll(handle,head.data(),head.size());
-            if (method=="GET") SendAll(handle,doc,sizeof(doc)-1);
+            if (method=="GET") SendAll(handle,doc.data(),doc.size());
         }
         dchat::sock::Close(handle);
         return;
