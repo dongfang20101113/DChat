@@ -3,6 +3,11 @@
 .arena span span{color:#cad9df;font-size:13px}
 .arena b,.arena small{color:#d5ff67}
 .arena:hover{background:#193448}
+.arena.glimmer{background:#175c62;border-color:#ffd78a;margin-bottom:14px}
+.arena.glimmer strong{font-style:normal;letter-spacing:.14em}
+.arena.glimmer small,.arena.glimmer b{color:#ffe1a3}
+.arena.glimmer span span{color:#def7e8}
+.arena.glimmer:hover{background:#1a6868}
 @media(max-width:540px){.arena{display:block;padding:16px}.arena b{display:block;margin-top:8px}}
 body{margin:0;color:var(--text);background:var(--bg);font:15px/1.6 system-ui,sans-serif}
 a{color:inherit;text-decoration:none}

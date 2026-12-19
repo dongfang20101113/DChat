@@ -2,6 +2,8 @@
 # CRLF 会让 bash 把 \r 当成命令的一部分，出现很难懂的怪错
 # （实际踩过：脚本里一段 if 判断整个被跳过，报出无关的"找不到 zig"）。
 *.sh text eol=lf
+# Single-file island includes the pinned Three.js distribution and shader strings.
+web/glimmer/index.html text eol=lf whitespace=-trailing-space,-space-before-tab
 
 # Generated Three.js bundle includes literal GLSL shader strings.
 web/arena/engine.js text eol=lf linguist-vendored whitespace=-trailing-space,-space-before-tab
