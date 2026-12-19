@@ -2109,6 +2109,28 @@ void ServeConnection(dchat::sock::Handle handle) {
         const auto begin = at + name.size() + 3;
         return Trim(request.substr(begin,request.find("\r\n",begin)-begin));
     };
+    if (route == "/glimmer" || route == "/glimmer.html") {
+        if (method != "GET" && method != "HEAD") {
+            reply("405 Method Not Allowed","text/plain","Method not allowed");
+        } else {
+            // The same self-contained file is playable online and downloadable.
+            // Sandbox this route only. It never needs credentials or a network.
+            const auto& doc=dchat::web::glimmer_index_html;
+            const std::string disposition=route=="/glimmer.html"
+                ? "Content-Disposition: attachment; filename=\"Glimmer-Island.html\"\r\n" : "";
+            const std::string head="HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
+                "Cache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\n"
+                "Referrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n"
+                "Content-Security-Policy: sandbox allow-scripts; default-src 'none'; "
+                "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; "
+                "connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n"
+                +disposition+"Content-Length: "+std::to_string(sizeof(doc)-1)+"\r\nConnection: close\r\n\r\n";
+            SendAll(handle,head.data(),head.size());
+            if (method=="GET") SendAll(handle,doc,sizeof(doc)-1);
+        }
+        dchat::sock::Close(handle);
+        return;
+    }
     if (route == "/arena") {
         if (method=="GET" || method=="HEAD") {
             std::string html=dchat::web::arena_index_html;
