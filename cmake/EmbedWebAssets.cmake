@@ -5,6 +5,7 @@ function(dchat_embed_web_assets output)
         home/index.html home/page.css home/page.js home/sky.js home/mark.svg home/star.js
         shared/markdown.js shared/markdown.css
         shared/tokens.css shared/base.css shared/components.css shared/theme.js shared/auth.js shared/icons.svg
+        arena/index.html arena/style.css arena/game.js arena/models.js arena/engine.js
         plaza/index.html plaza/page.js plaza/page.css
         chat/shared-app.html chat/shared-app.js chat/shared-app.css chat/app-links.js
         chat/miniapp-runner.html chat/miniapp.js chat/miniapp.css
@@ -44,7 +45,8 @@ function(dchat_embed_web_assets output)
         else()
             set(mime "image/svg+xml")
         endif()
-        file(APPEND "${output}" "inline constexpr std::string_view ${symbol} = R\"DCHAT_WEB_ASSET(${body})DCHAT_WEB_ASSET\";\n")
+        string(LENGTH "${body}" byte_count)
+        file(APPEND "${output}" "inline constexpr std::string_view ${symbol}{R\"DCHAT_WEB_ASSET(${body})DCHAT_WEB_ASSET\", ${byte_count}};\n")
         string(APPEND entries "    {\"/assets/${public_name}\", \"${mime}\", ${symbol}, \"\\\"${short_hash}\\\"\"},\n")
     endforeach()
     file(APPEND "${output}" "inline const Asset* FindAsset(std::string_view path) {\n  static const Asset assets[] = {\n${entries}  };\n  for (const auto& asset : assets) if (asset.path == path) return &asset;\n  return nullptr;\n}\n} }\n")
