@@ -30,13 +30,22 @@ const output=process.env.ISLAND_SHOTS;
    const watch=()=>document.querySelectorAll('.reaction:not([hidden])').forEach(el=>window.reactions.add(el.textContent));
    new MutationObserver(watch).observe(document.querySelector('#labels'),{subtree:true,childList:true,attributes:true,attributeFilter:['hidden']});
  });
+ const cooldown=async id=>{
+   const label=p.locator('#'+id+' b');
+   await label.waitFor({state:'visible'});
+   const value=Number(await label.innerText());
+   assert.ok(value>0&&value<=({skill:4.2,burst:12,dash:1.45})[id]);
+   assert.match(await label.evaluate(el=>el.style.getPropertyValue('--remaining')),/deg$/);
+   return value
+ };
  await shot('intro');
  // Pan right, restore the original camera and walk towards the first group.
  await p.mouse.move(900,530);await p.mouse.down({button:'right'});
  await p.mouse.move(1050,530,{steps:6});await wait(160);await shot('orbit');
  await p.mouse.move(900,530,{steps:6});await p.mouse.up({button:'right'});
  await p.keyboard.down('w');await wait(480);await p.keyboard.up('w');
- await wait(1140);await key('e');await wait(80);await key('2');await key('e');
+ await wait(1140);await key('e');await wait(80);await cooldown('skill');
+ await key('2');assert.equal(await p.innerText('#skill b'),'');await key('e');
  await wait(160);await shot('vapor');console.log('combat 1',await hud());
  await p.mouse.down();await wait(1050);await p.mouse.up();
  await key('1');await p.mouse.click(900,530);await wait(500);await key('3');await key('e');
@@ -59,7 +68,8 @@ const output=process.env.ISLAND_SHOTS;
  const found=()=>p.locator('#progress .found').count();
  assert.ok(await found()<3);
  await key('Space');await wait(280);
- assert.ok((await p.innerText('#dash b')).length);
+ await cooldown('dash');
+ await shot('dodge');
  for(let i=0;i<175;i++){
   const n=await found();
   if(n===3&&(await p.innerText('#action')).includes('营地祈愿'))break;
@@ -78,6 +88,7 @@ const output=process.env.ISLAND_SHOTS;
   for(const k of dirs)await p.keyboard.up(k);
  }
  assert.equal(await found(),3);
+ assert.equal(await p.innerText('#dash b'),'');
  await shot('camp');assert.match(await p.innerText('#action'),/祈愿/);
  await key('f');await wait(300);
  assert.match(await p.innerText('#dust'),/已祈愿/);
@@ -105,6 +116,9 @@ const output=process.env.ISLAND_SHOTS;
  await p.click('#again');assert.equal(await found(),0);
  assert.equal(await p.locator('.member:visible').count(),3);
  await key('2');assert.match(await p.innerText('.member.selected'),/汐音/);
+ await key('q');await wait(120);const before=await cooldown('burst');
+ await key('1');assert.equal(await p.innerText('#burst b'),'');
+ await key('2');await wait(230);assert.ok(await cooldown('burst')<before);
  assert.deepEqual(errors,[]);console.log('PASS: replay and console clean');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

@@ -235,6 +235,8 @@ printf '%s\n' "消息" > /var/lib/dchat/.tmp && mv /var/lib/dchat/.tmp /var/lib/
 从广场进入 `/glimmer`，或下载 `/glimmer.html` 后直接打开。游戏与下载共用 `web/glimmer/index.html`，无需安装或联网。Three.js r149 来自 [cdnjs](https://cdnjs.cloudflare.com/ajax/libs/three.js/0.149.0/three.min.js)，与 UNPKG 同版文件的 SHA-256 一致。库与 MIT 许可证均已内联。游戏不加载外部资产，不连接聊天服务。
 
 - WASD 移动，拖动鼠标转向，空格冲刺，左键普攻，E 技能，Q 爆发。数字键 1 至 3 换人，获得第四名队员后可用 4 切换。
+- 注意敌人脚下的红圈，内圈填满时攻击生效。冲刺可以避开攻击。普通攻击可打断小怪的蓄力，晶岩王需要一次至少 70 点的伤害。敌人硬直后有短暂的抗打断时间。
+- 技能按钮的环形进度和秒数显示剩余冷却。E 和 Q 按角色独立计时，冲刺冷却全队共用。系统开启减少动态效果时关闭命中顿帧和额外的镜头震动。
 - 水与火触发双倍蒸发伤害。风命中附着水或火的敌人会触发范围扩散。拾取 3 个微光，回营按 F 消耗 3 星尘，每局一次随机获得新队员或全队强化。第二波结束后也可以按 G 直接挑战晶岩王。
 - 进度仅在当前页面保存。使用安装了 Playwright 的 Node 环境运行 `node tests/web/glimmer.cjs` 验证本地单文件。可通过 `ISLAND_URL` 测试部署页面，通过 `ISLAND_SHOTS` 指定截图目录。默认使用 Edge。
 
