@@ -5,7 +5,7 @@ function(dchat_embed_web_assets output)
         home/index.html home/page.css home/page.js home/sky.js home/mark.svg home/star.js
         shared/markdown.js shared/markdown.css
         shared/tokens.css shared/base.css shared/components.css shared/theme.js shared/auth.js shared/icons.svg
-        glimmer/index.html
+        glimmer/index.html tides/index.html
         arena/index.html arena/style.css arena/game.js arena/models.js arena/surfaces.js arena/engine.js
         plaza/index.html plaza/page.js plaza/page.css
         chat/shared-app.html chat/shared-app.js chat/shared-app.css chat/app-links.js

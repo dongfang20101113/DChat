@@ -230,6 +230,16 @@ printf '%s\n' "消息" > /var/lib/dchat/.tmp && mv /var/lib/dchat/.tmp /var/lib/
 - **@提及高亮**：消息里出现 `@你的昵称` 时，该气泡的边框与文字变成醒目色；`@all` 则对所有人都算提及。只有被提到的人看到高亮，其他人看到的是普通气泡。`@alicex` 不会误判成 `@alice`，`@alice，看这个`（中文标点紧跟）能正确识别
 - **未读提示**：窗口不在前台时，新消息计入未读数并显示在标题栏（如 `【3】dchat 客户端`）；有人 `@我` 或 `@all` 时额外闪任务栏提醒（普通消息不闪，避免打扰）。切回窗口即自动清零
 
+### 微光岛：潮汐纪事
+
+在小程序广场打开 `/tides`，或从 `/tides.html` 下载独立的 [单文件游戏](web/tides/index.html)。游戏内联 Three.js r149 和 MIT 许可证，模型、场景、粒子和音效均为程序生成。
+
+- J 打开日志，M 查看海图，V 查看潮讯，F 互动。点选地点会自动步行，WASD 接管。拖动调整视角，空格冲刺，左键普攻，E 技能，Q 爆发，1–5 换人。
+- 主线共三章，每章四节。风笺湾、霞炉谷、夜镜礁各有两条支线和一名区域首领。前两章分别开放一次招募，前往星火营地用 5 星尘祈愿。完成第三章后可以回访塔心，体验另一种选择。
+- 潮讯按游戏内时间倒计时，对话、查看菜单和切至后台时暂停。星雨定时来临，营地可等候星雨或入夜。跨区会结束当前潮讯。
+- 存档使用浏览器当前来源的 `localStorage`，键名为 `dchat.tides.v1`。文件版和在线版分别保存，不上传。设置里的重新启航需要二次确认。
+- 在可加载 Playwright 的环境运行 `node tests/web/tides.cjs` 和 `node tests/web/tides-events.cjs`。默认打开本地文件，`TIDES_URL` 可指定在线地址，`TIDES_SHOTS` 指向已存在的截图目录，默认浏览器为 Edge。
+
 ### 微光岛 · 星屿小队
 
 从广场进入 `/glimmer`，或下载 `/glimmer.html` 后直接打开。游戏与下载共用 `web/glimmer/index.html`，无需安装或联网。Three.js r149 来自 [cdnjs](https://cdnjs.cloudflare.com/ajax/libs/three.js/0.149.0/three.min.js)，与 UNPKG 同版文件的 SHA-256 一致。库与 MIT 许可证均已内联。游戏不加载外部资产，不连接聊天服务。
