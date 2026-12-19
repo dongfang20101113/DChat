@@ -38,7 +38,7 @@ function fadeTraces(dt){
 }
 let socket=null,state=null,code='',practice=false,yaw=0,pitch=0,sensitivity=1,selected=0;
 let firing=false,ads=false,pulse=0,unlockedDrag=false,showBoard=false,connecting=false;
-let recoil=0,hit=0,damage=0,feedTime=0,foot=0,zoom=0,prev=0,quality=1;
+let inspect=0,recoil=0,hit=0,damage=0,feedTime=0,foot=0,zoom=0,prev=0,quality=1;
 let renderer,sun,ready=false,stamp=0,lastScore='';
 let eye=new T.Vector3(),keys=new Set(),drag=null,stick=0;
 const active=()=>!!state&&screen.hidden;
@@ -90,7 +90,9 @@ function resize(){
 function poseMenu(){
   const spots=[[1.87,6.92],[-1.8,4],[3.6,1.7],[-10,12],[12,8],[11,10]];
   models.forEach((m,i)=>{
+    m.detail(i!==0);
     m.body.visible=true;m.flash.visible=false;
+    m.shade.position.y=.012;m.shade.visible=true;m.shade.scale.setScalar(1);
     m.body.position.set(spots[i][0],0,spots[i][1]);
     m.body.rotation.y=Math.PI-.18;m.top.rotation.x=0;
     m.legs[0].rotation.x=m.legs[1].rotation.x=0;
@@ -114,6 +116,8 @@ function init(){
   hands.add(new T.HemisphereLight(0xf5f8ff,0xbdaca2,1.85));
   const light=new T.DirectionalLight(0xffeed3,2.15);
   light.position.set(-3,4,-1);hands.add(light);
+  const rim=new T.DirectionalLight(0xbde4ff,2.05);
+  rim.position.set(3,1,-4);hands.add(rim);
   for(const kind of [false,true]){
     const gun=weapon(kind);guns.push(gun);hands.add(gun.root);
   }
@@ -210,7 +214,7 @@ function connect(room,kind='join'){
 }
 function spawn(){
   const p=me();yaw=p[3];pitch=0;selected=0;eye.set(p[0],p[2]+1.58,p[1]);
-  resetInput();recoil=hit=damage=0;
+  resetInput();inspect=recoil=hit=damage=0;
 }
 function send(){
   if(!state||socket?.readyState!==1||socket.bufferedAmount>4096)return;
@@ -339,7 +343,9 @@ function draw(now){
   }else{
     fadeTraces(dt);
     const p=me(),ease=1-Math.exp(-dt*27);
-    zoom+=((ads?1:0)-zoom)*(1-Math.exp(-dt*16));
+    zoom+=((ads&&!p[12]&&p[4]?1:0)-zoom)*(1-Math.exp(-dt*16));
+    const examining=active()&&keys.has('KeyF')&&!firing&&!ads&&!p[12]&&p[4]&&!recoil&&!state.end;
+    inspect+=((examining?1:0)-inspect)*(1-Math.exp(-dt*(examining?9:28)));
     const fov=72-zoom*(p[14]?42:21);
     if(Math.abs(camera.fov-fov)>.05){camera.fov=fov;camera.updateProjectionMatrix()}
     const dx=p[0]-eye.x,dz=p[1]-eye.z;
@@ -354,6 +360,11 @@ function draw(now){
       const goal=new T.Vector3(o[0],o[2],o[1]);
       const dist=b.position.distanceTo(goal);
       b.position.lerp(goal,!b.visible||dist>2?1:1-Math.exp(-dt*18));b.visible=true;
+      const range=camera.position.distanceTo(b.position);
+      m.detail(range>(zoom>.5?19:[4,8,13][quality]));
+      m.shade.position.y=.012-b.position.y;
+      m.shade.visible=range<15;
+      m.shade.scale.setScalar(1+o[2]*.45);
       const turn=-o[3]-b.rotation.y;
       b.rotation.y+=Math.atan2(Math.sin(turn),Math.cos(turn))*ease;
       m.top.rotation.x=clamp(o[15],-.48,.48);
@@ -364,6 +375,7 @@ function draw(now){
     }
     feedTime-=dt;if(feedTime<=0&&$('feed').textContent)$('feed').textContent='';
     recoil=Math.max(0,recoil-8*dt);hit=Math.max(0,hit-6*dt);damage=Math.max(0,damage-3.7*dt);
+    $('aim').hidden=inspect>.25;
     $('aim').classList.toggle('hit',hit>0);$('hurt').style.opacity=damage;
     $('scope').hidden=!(p[14]&&zoom>.74&&p[4]);
     for(let i=0;i<2;i++){
@@ -375,7 +387,16 @@ function draw(now){
         -.285+Math.abs(bob)-loading*.165+zoom*(i?-.09:.086),
         -.53+recoil*.046);
       g.root.rotation.set(.065-.052*zoom+recoil*.054-loading*.38,.159*(1-zoom),-.038*(1-zoom)+loading*.91);
-      g.flash.visible=recoil>.64;g.flash.rotation.z=t*33;
+      g.root.rotation.y+=inspect*(1.02+.11*Math.sin(t*1.9));
+      g.root.rotation.z-=inspect*.14;
+      g.root.rotation.x+=inspect*.11;
+      g.root.position.y+=inspect*.257;
+      g.root.position.z-=inspect*(.14+Math.max(0,1-view.aspect)*.58);
+      g.glove.position.y=-loading*.148;g.glove.position.z=loading*.18;
+      g.glove.position.x=-loading*.055;
+      g.magazine.position.y=-.29*loading**4;
+      g.magazine.rotation.x=loading*.19;
+      g.flash.visible=recoil>.64;g.flash.material.rotation=t*33;
     }
   }
   renderer.clear();renderer.render(scene,camera);

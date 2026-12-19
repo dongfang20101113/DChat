@@ -44,6 +44,14 @@ async function until(predicate,what){
     const first=b.frames[0],id=first.id;
     assert.notEqual(id,a.frames[0].id);
     await until(()=>a.frames.some(f=>f.players[id][7]),'second player not visible');
+    // Inspection temporarily clears the crosshair. Aiming takes priority.
+    await b.p.keyboard.down('KeyF');
+    // The reticle is drawn by pseudo-elements on a zero-size anchor.
+    await b.p.waitForSelector('#aim[hidden]',{state:'attached'});
+    await b.p.mouse.down({button:'right'});
+    await b.p.waitForSelector('#aim:not([hidden])',{state:'attached'});
+    await b.p.keyboard.up('KeyF');
+    await b.p.mouse.up({button:'right'});
     await b.p.keyboard.down('KeyA');
     await until(()=>a.frames.some(f=>Math.abs(f.players[id][0]-first.players[id][0])>.4),'movement missing');
     await b.p.keyboard.up('KeyA');
