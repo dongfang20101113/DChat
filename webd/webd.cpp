@@ -53,6 +53,7 @@
 #include "chat_core.h"
 #include "web_security.h"
 #include "app_shares.h"
+#include "arena.h"
 
 using dchat::web::AsciiFileNameFallback;
 using dchat::web::EscapeHtml;
@@ -1851,6 +1852,22 @@ std::string FillPage(const char* page, const std::string& roomId) {
     return html;
 }
 
+class ArenaSocket {
+    dchat::sock::Handle handle_;
+    dchat::arena::Connection player_;
+    bool done_ = false;
+public:
+    explicit ArenaSocket(dchat::sock::Handle handle):handle_(handle){}
+    void Close(){ done_=true; }
+    bool closed() const { return done_; }
+    void OnBrowserLine(const std::string& line){
+        const auto state=player_.receive(line);
+        if(state.empty()){ Close(); return; }
+        const auto frame=MakeWsFrame(state);
+        if(!SendAll(handle_,frame.data(),frame.size()) || state.find("\"error\"")!=std::string::npos) Close();
+    }
+};
+
 void ServeConnection(dchat::sock::Handle handle) {
     dchat::sock::SetNoSigpipe(handle);
     dchat::sock::SetNoDelay(handle);
@@ -1880,7 +1897,8 @@ void ServeConnection(dchat::sock::Handle handle) {
     // ---- WebSocket 升级 ----
     if (headers.find("upgrade: websocket") != std::string::npos) {
         const std::string upgradePath = path.substr(0, path.find('?'));
-        if (method != "GET" || upgradePath != "/ws") {
+        const bool arena = upgradePath == "/arena/ws";
+        if (method != "GET" || (!arena && upgradePath != "/ws")) {
             SendPlain(handle, 404, "WebSocket endpoint not found");
             dchat::sock::Close(handle);
             return;
@@ -1928,6 +1946,114 @@ void ServeConnection(dchat::sock::Handle handle) {
                                   "Sec-WebSocket-Accept: " + accept + "\r\n\r\n";
         SendAll(handle, reply.data(), reply.size());
 
+        auto receiveFrames = [&](auto& session) {
+            // ---- WebSocket 帧循环：浏览器发来的帧一律带掩码（RFC 6455 要求） ----
+            std::string pending;
+            // 跨帧拼接用：浏览器把大消息拆成多帧时，要等 FIN 才算收完一条
+            std::string frameMessage;
+            bool frameInMessage = false;
+            char buffer[4096];
+            int idleTimeouts = 0;
+            const std::size_t maxWsMessage = arena ? 128 :
+                (static_cast<std::size_t>(WebUploadLimitMb()) * 1024ull * 1024ull + 2) / 3 * 4 + 4096;
+            while (!session->closed()) {
+                const std::ptrdiff_t got = dchat::sock::Receive(handle, buffer, sizeof(buffer));
+                if (got == 0) {
+                    std::fprintf(stderr, "[ws] 对端关闭连接\n");
+                    std::fflush(stderr);
+                    break;
+                }
+                if (got < 0) {
+                    // **超时不是断开**。这里以前写成 `got <= 0 -> break`，等于给浏览器
+                    // 加了个"30 秒不说话就踢掉"的规则——用户看到的"自动断联"就是它。
+                    //
+                    // 现在：超时就继续等，只数着次数。连续 120 次（30 秒 × 120 = 1 小时）
+                    // 一次数据都没有，才认为连接是死的，免得线程永远挂着。
+                    if (arena || ++idleTimeouts >= 120) {
+                        std::fprintf(stderr, "[ws] 连续 1 小时无数据，判定为死连接\n");
+                        std::fflush(stderr);
+                        break;
+                    }
+                    continue;
+                }
+                idleTimeouts = 0;
+                pending.append(buffer, static_cast<std::size_t>(got));
+                while (pending.size() >= 2 && !session->closed()) {
+                    const unsigned char b0 = static_cast<unsigned char>(pending[0]);
+                    const unsigned char b1 = static_cast<unsigned char>(pending[1]);
+                    const int opcode = b0 & 0x0F;
+                    std::size_t length = b1 & 0x7F;
+                    std::size_t offset = 2;
+                    if (length == 126) {
+                        if (pending.size() < 4) break;
+                        length = (static_cast<unsigned char>(pending[2]) << 8) |
+                                 static_cast<unsigned char>(pending[3]);
+                        offset = 4;
+                    } else if (length == 127) {
+                        if (pending.size() < 10) break;
+                        length = 0;
+                        for (int i = 0; i < 8; ++i) {
+                            length = (length << 8) | static_cast<unsigned char>(pending[2 + i]);
+                        }
+                        offset = 10;
+                    }
+                    const bool masked = (b1 & 0x80) != 0;
+                    if (!masked || length > maxWsMessage || frameMessage.size() > maxWsMessage - length) {
+                        session->Close();
+                        break;
+                    }
+                    const std::size_t maskBytes = masked ? 4 : 0;
+                    if (pending.size() < offset + maskBytes + length) break;
+                    std::string payload = pending.substr(offset + maskBytes, length);
+                    if (masked) {
+                        for (std::size_t i = 0; i < payload.size(); ++i) {
+                            payload[i] = static_cast<char>(payload[i] ^
+                                                           pending[offset + (i % 4)]);
+                        }
+                    }
+                    pending.erase(0, offset + maskBytes + length);
+                    if (opcode == 0x8) {  // close
+                        session->Close();
+                        break;
+                    }
+                    if (opcode == 0x9) {  // ping -> pong
+                        std::string pong;
+                        pong.push_back(static_cast<char>(0x8A));
+                        pong.push_back(static_cast<char>(payload.size()));
+                        pong += payload;
+                        SendAll(handle, pong.data(), pong.size());
+                        continue;
+                    }
+                    if (opcode == 0x1 || opcode == 0x0) {
+                        // ⚠️ 浏览器发大包（几 MB 的上传）时会**拆成多帧**：
+                        // 第一帧 opcode=1，后面都是 opcode=0（continuation），FIN 位才表示结束。
+                        // 以前每帧都当成一条独立命令，于是 base64 被切成一堆碎片：
+                        // 网关报「上传内容解码失败」，服务端收到一堆「不认识的消息」。
+                        if (opcode == 0x1) {
+                            frameMessage = payload;
+                        } else if (frameInMessage) {
+                            frameMessage += payload;
+                        }
+                        frameInMessage = (opcode == 0x1) || frameInMessage;
+                        if ((b0 & 0x80) != 0) {  // FIN：整条消息收齐了
+                            session->OnBrowserLine(frameMessage);
+                            frameMessage.clear();
+                            frameInMessage = false;
+                        }
+                        continue;
+                    }
+                }   // while (pending.size() >= 2)
+            }
+            session->Close();
+        };
+        if (arena) {
+            dchat::sock::SetReceiveTimeout(handle, 10000);
+            auto game = std::make_unique<ArenaSocket>(handle);
+            receiveFrames(game);
+            dchat::sock::Close(handle);
+            return;
+        }
+
         // 上游只能由网关启动参数指定，浏览器不能让公网网关连接任意内网主机。
         std::string host = g_config.serverHost;
         int port = g_config.serverPort;
@@ -1942,105 +2068,7 @@ void ServeConnection(dchat::sock::Handle handle) {
             g_sessions.push_back(session);
         }
         session->Start();
-
-        // ---- WebSocket 帧循环：浏览器发来的帧一律带掩码（RFC 6455 要求） ----
-        std::string pending;
-        // 跨帧拼接用：浏览器把大消息拆成多帧时，要等 FIN 才算收完一条
-        std::string frameMessage;
-        bool frameInMessage = false;
-        char buffer[4096];
-        int idleTimeouts = 0;
-        const std::size_t maxWsMessage =
-            (static_cast<std::size_t>(WebUploadLimitMb()) * 1024ull * 1024ull + 2) / 3 * 4 + 4096;
-        while (!session->closed()) {
-            const std::ptrdiff_t got = dchat::sock::Receive(handle, buffer, sizeof(buffer));
-            if (got == 0) {
-                std::fprintf(stderr, "[ws] 对端关闭连接\n");
-                std::fflush(stderr);
-                break;
-            }
-            if (got < 0) {
-                // **超时不是断开**。这里以前写成 `got <= 0 -> break`，等于给浏览器
-                // 加了个"30 秒不说话就踢掉"的规则——用户看到的"自动断联"就是它。
-                //
-                // 现在：超时就继续等，只数着次数。连续 120 次（30 秒 × 120 = 1 小时）
-                // 一次数据都没有，才认为连接是死的，免得线程永远挂着。
-                if (++idleTimeouts >= 120) {
-                    std::fprintf(stderr, "[ws] 连续 1 小时无数据，判定为死连接\n");
-                    std::fflush(stderr);
-                    break;
-                }
-                continue;
-            }
-            idleTimeouts = 0;
-            pending.append(buffer, static_cast<std::size_t>(got));
-            while (pending.size() >= 2) {
-                const unsigned char b0 = static_cast<unsigned char>(pending[0]);
-                const unsigned char b1 = static_cast<unsigned char>(pending[1]);
-                const int opcode = b0 & 0x0F;
-                std::size_t length = b1 & 0x7F;
-                std::size_t offset = 2;
-                if (length == 126) {
-                    if (pending.size() < 4) break;
-                    length = (static_cast<unsigned char>(pending[2]) << 8) |
-                             static_cast<unsigned char>(pending[3]);
-                    offset = 4;
-                } else if (length == 127) {
-                    if (pending.size() < 10) break;
-                    length = 0;
-                    for (int i = 0; i < 8; ++i) {
-                        length = (length << 8) | static_cast<unsigned char>(pending[2 + i]);
-                    }
-                    offset = 10;
-                }
-                const bool masked = (b1 & 0x80) != 0;
-                if (!masked || length > maxWsMessage || frameMessage.size() > maxWsMessage - length) {
-                    session->Close();
-                    break;
-                }
-                const std::size_t maskBytes = masked ? 4 : 0;
-                if (pending.size() < offset + maskBytes + length) break;
-                std::string payload = pending.substr(offset + maskBytes, length);
-                if (masked) {
-                    for (std::size_t i = 0; i < payload.size(); ++i) {
-                        payload[i] = static_cast<char>(payload[i] ^
-                                                       pending[offset + (i % 4)]);
-                    }
-                }
-                pending.erase(0, offset + maskBytes + length);
-                if (opcode == 0x8) {  // close
-                    session->Close();
-                    break;
-                }
-                if (opcode == 0x9) {  // ping -> pong
-                    std::string pong;
-                    pong.push_back(static_cast<char>(0x8A));
-                    pong.push_back(static_cast<char>(payload.size()));
-                    pong += payload;
-                    SendAll(handle, pong.data(), pong.size());
-                    continue;
-                }
-                if (opcode == 0x1 || opcode == 0x0) {
-                    // ⚠️ 浏览器发大包（几 MB 的上传）时会**拆成多帧**：
-                    // 第一帧 opcode=1，后面都是 opcode=0（continuation），FIN 位才表示结束。
-                    // 以前每帧都当成一条独立命令，于是 base64 被切成一堆碎片：
-                    // 网关报「上传内容解码失败」，服务端收到一堆「不认识的消息」。
-                    if (opcode == 0x1) {
-                        frameMessage = payload;
-                    } else if (frameInMessage) {
-                        frameMessage += payload;
-                    }
-                    frameInMessage = (opcode == 0x1) || frameInMessage;
-                    if ((b0 & 0x80) != 0) {  // FIN：整条消息收齐了
-                        session->OnBrowserLine(frameMessage);
-                        frameMessage.clear();
-                        frameInMessage = false;
-                    }
-                    continue;
-                }
-            }   // while (pending.size() >= 2)
-        }
-        session->Close();
+        receiveFrames(session);
         {
             std::lock_guard<std::mutex> lock(g_sessionsMutex);
             g_sessions.erase(std::remove(g_sessions.begin(), g_sessions.end(), session),
@@ -2081,6 +2109,16 @@ void ServeConnection(dchat::sock::Handle handle) {
         const auto begin = at + name.size() + 3;
         return Trim(request.substr(begin,request.find("\r\n",begin)-begin));
     };
+    if (route == "/arena") {
+        if (method=="GET" || method=="HEAD") {
+            std::string html=dchat::web::arena_index_html;
+            html.replace(html.find("__ARENA__"),9,dchat::arena::Match().state(0,true));
+            reply("200 OK","text/html; charset=utf-8",html);
+        }
+        else reply("405 Method Not Allowed","text/plain","Method not allowed");
+        dchat::sock::Close(handle);
+        return;
+    }
     if (route == "/apps" || route == "/apps/catalog" || route == "/apps/activity") {
         if (route == "/apps/activity") {
             const auto host = starHeader("host"), origin = starHeader("origin");

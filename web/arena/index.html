@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BREAKWATER · 断潮港 — DChat Play</title>
+<link rel="icon" href="/assets/home/mark.svg">
+<link rel="stylesheet" href="/assets/arena/style.css">
+<script type="module" src="/assets/arena/game.js"></script>
+</head>
+<body>
+<template id="layout">__ARENA__</template>
+<canvas id="world" tabindex="0" aria-label="断潮港对战场地"></canvas>
+<div id="hud" hidden>
+  <div id="strip"><b id="room"></b><span id="clock"></span><b id="rank"></b></div>
+  <div id="scope" hidden></div><div id="aim"><i></i></div><div id="hurt"></div>
+  <div id="feed"></div><div id="note"></div>
+  <div id="vitals"></div><div id="ammo"></div>
+  <button id="menu" aria-label="对局菜单">Ⅱ</button>
+  <div id="touch"><div id="pad">移动</div><button id="fire">开火</button><button id="reload">装填</button><button id="jump">跳跃</button><button id="swap">切枪</button></div>
+</div>
+<aside id="board" hidden><strong id="round">本局战绩</strong><div id="scores"></div></aside>
+<main id="screen">
+  <header><a href="/apps">‹　DChat　/　PLAY</a><div><button id="sound">音效 · 开</button> <button id="quality">画质 · 标准</button></div></header>
+  <section>
+    <div class="eyebrow">◆　F R E E　 F O R　 A L L　 /　 0 7</div>
+    <h1>BREAK<span>WATER</span></h1>
+    <h2>断潮港　<span>六人混战</span></h2>
+    <p>每局 3 分钟，率先击破 15 次获胜。空位由人机接替。</p>
+    <div id="setup">
+      <label>机器人难度<select id="level"><option>入门</option><option selected>标准</option><option>进阶</option></select></label>
+      <div class="line"><input id="code" placeholder="6 位房间码" aria-label="房间码" maxlength="6" autocomplete="off" spellcheck="false"><button id="join">加入房间</button></div>
+      <div class="line"><button id="create">创建房间</button><button id="quick">快速匹配</button></div>
+    </div>
+    <label>灵敏度<input type="range" id="sens" min="0.15" max="3" step=".05" value="1"><output id="value">1.00×</output></label>
+    <div id="status" role="status">正在加载港区…</div>
+    <div id="playing" hidden><div class="line"><button id="copy">复制邀请链接</button><button id="leave">退出对局</button></div></div>
+    <button class="primary" id="start" disabled>人机练习　 →</button>
+    <p id="controls">WASD 移动 · 空格跳跃 · 左键开火 · 右键瞄准<br>1 / 2 切枪 · R 换弹 · Tab 排名 · Esc 菜单</p>
+  </section>
+  <div id="location">PORT　07　 /　 COASTAL TERMINAL</div>
+</main>
+<noscript>请开启 JavaScript 运行游戏。</noscript>
+</body></html>
