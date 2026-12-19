@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>小程序广场 · DChat</title>
+<link rel="stylesheet" href="/assets/tokens.css">
+<link rel="stylesheet" href="/assets/base.css">
+<link rel="stylesheet" href="/assets/plaza/page.css">
+<script src="/assets/theme.js"></script>
+<script defer src="/assets/plaza/page.js"></script>
+</head>
+<body>
+<header><a href="/" class="brand"><img width="29" height="29" alt="" src="/assets/home/mark.svg">DChat</a>
+<select data-dchat-theme-select aria-label="界面主题"><option value="dark">深色</option><option value="light">浅色</option><option value="system">跟随系统</option></select>
+<a class="chat" href="/chat">进入聊天 ↗</a></header>
+<main>
+<section class="hero">
+<svg viewBox="0 0 360 220" aria-hidden="true" id="art"></svg>
+<small>DCHAT　 /　 APPS</small>
+<h1>小程序广场</h1>
+<p>发现社区分享的游戏、工具和创意网页。</p>
+<details><summary>如何发布小程序？</summary><p>在网页大厅或群聊发送单文件 HTML，勾选「生成公开链接」和「同时展示在小程序广场」。用 &lt;title&gt; 设置名称。可在房间中心的账号安全页撤销链接。</p></details>
+</section>
+<div class="bar"><div role="group" aria-label="排序"><button id="hot" aria-pressed="true">热度榜</button><button id="recent" aria-pressed="false">最新发布</button></div>
+<input type="search" placeholder="搜索小程序" aria-label="搜索小程序" maxlength="100"></div>
+<div class="info"><span id="count" aria-live="polite">正在加载…</span><button id="refresh">↻ 刷新</button></div>
+<ol id="list"></ol><button hidden id="more">加载更多</button>
+<details><summary>热度如何计算？</summary><p>按近 7 天的独立浏览器、前台运行至少 15 秒的访问和间隔 24 小时的回访综合排序。近期活动权重更高，新作品有短期加成。重复刷新不叠加，每个作品最多统计 512 个浏览器。统计仅供参考。</p></details>
+<footer>小程序由用户提供，点击后在隔离窗口运行。请勿输入密码或密钥。</footer>
+</main></body></html>

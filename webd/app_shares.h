@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 
 #include "file_transfer.h"
+#include "plaza.h"
 
 // A separate, bounded store for explicitly published snapshots. Paths are derived
 // only from gateway-generated random IDs, never file names or attachment tickets.
@@ -27,6 +28,7 @@ class Store {
         std::string room, owner;
         std::uintmax_t bytes;
         bool live;
+        Popularity popularity{};
     };
     const std::filesystem::path root_ = "webd-shares";
     std::mutex lock_;
@@ -52,8 +54,10 @@ class Store {
             if (ec || size > kMaxBytes + 1024) return false;
             std::ifstream file(path,std::ios::binary);
             std::string room, owner;
-            if (std::getline(file,room) && std::getline(file,owner))
+            if (std::getline(file,room) && std::getline(file,owner)) {
                 entries_[token] = {room,owner,size,true};
+                entries_[token].popularity.Load(root_ / (token + ".plaza"));
+            }
         }
         initialized_ = !ec;
         return initialized_;
@@ -62,7 +66,7 @@ class Store {
 public:
     // The input is a caller-supplied copy, never a reference to another user's file.
     bool Stage(const std::string& room, const std::string& nick, const std::string& token,
-               const std::string& source) {
+               const std::string& source, bool listed) {
         if (!ValidToken(token) || source.empty() || source.size() > kMaxBytes ||
             source.find('\0') != std::string::npos || nick.empty()) return false;
         std::lock_guard<std::mutex> guard(lock_);
@@ -86,6 +90,7 @@ public:
             return false;
         }
         entries_[token] = {room,owner,size,false};
+        if (listed) entries_[token].popularity.Create(source);
         return true;
     }
 
@@ -99,6 +104,9 @@ public:
                 std::filesystem::rename(root_ / (token + ".pending"),root_ / token,ec);
                 if (ec) break;
                 it->second.live = true;
+                const auto& stats = it->second.popularity;
+                if (stats.created && !stats.Save(root_ / (token+".plaza")))
+                    it->second.popularity = {}; // Keep the working chat link if indexing fails.
             }
             if (!ec) return true;
         }
@@ -106,9 +114,39 @@ public:
             const auto it = entries_.find(token);
             if (it == entries_.end()) continue;
             std::filesystem::remove(root_ / (it->second.live ? token : token + ".pending"),ec);
-            if (!ec) entries_.erase(it);
+            if (!ec) {
+                entries_.erase(it);
+                std::filesystem::remove(root_ / (token+".plaza"),ec);
+            }
         }
         return false;
+    }
+
+    std::vector<Listing> Gallery() {
+        std::vector<Listing> rows;
+        {
+            std::lock_guard<std::mutex> guard(lock_);
+            if (!Init()) return rows;
+            const auto now = std::time(nullptr);
+            for (const auto& [token,e] : entries_)
+                if (e.live && e.popularity.created)
+                    rows.push_back(e.popularity.Rank("/room/"+e.room+"/"+token,now));
+        }
+        std::stable_sort(rows.begin(),rows.end(),[](const Listing& a,const Listing& b){
+            return a.score!=b.score ? a.score>b.score : a.created>b.created;
+        });
+        return rows;
+    }
+
+    void Activity(const std::string& token,const std::string& id,bool engaged) {
+        if (!ValidToken(token) || !ValidToken(id)) return;
+        std::lock_guard<std::mutex> guard(lock_);
+        if (!Init()) return;
+        auto it=entries_.find(token);
+        if (it==entries_.end() || !it->second.live) return;
+        auto& stats=it->second.popularity;
+        if (stats.created && stats.Record(id,engaged,std::time(nullptr)))
+            stats.Save(root_ / (token+".plaza"));
     }
 
     std::string Links(const std::string& nick) {
@@ -135,6 +173,7 @@ public:
         std::filesystem::remove(root_ / token,ec);
         if (ec) return false;
         entries_.erase(it);
+        std::filesystem::remove(root_ / (token+".plaza"),ec);
         return true;
     }
 
@@ -161,8 +200,8 @@ public:
     Pending& operator=(const Pending&) = delete;
     ~Pending() { if (!tokens_.empty()) store_.Finish(tokens_,false); }
     bool Add(const std::string& room, const std::string& nick, const std::string& token,
-             const std::string& html) {
-        if (!store_.Stage(room,nick,token,html)) return false;
+             const std::string& html, bool listed) {
+        if (!store_.Stage(room,nick,token,html,listed)) return false;
         tokens_.push_back(token);
         return true;
     }

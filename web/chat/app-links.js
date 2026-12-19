@@ -3,6 +3,8 @@
 window.DChatAppLinks = (() => {
   const notice = document.getElementById('appShareNotice');
   const checkbox = document.getElementById('sharePublic');
+  const listed = document.getElementById('shareListed');
+  checkbox.onchange = () => { listed.disabled = !checkbox.checked; };
   const attached = new WeakMap();
   const available = () => viewRoom() &&
     roomBuf.some(r => r[1] === viewRoom() && ['hall','group'].includes(r[2]));
@@ -34,6 +36,7 @@ window.DChatAppLinks = (() => {
 
   async function prepare(text, markdown) {
     if (!available() || !checkbox.checked || (!markdown && text.startsWith('/'))) return '';
+    const publish = listed.checked;
     const files = markdown ? [] : htmlFiles();
     const sources = inline(text).map(src => new Blob([src]));
     const items = [...files,...sources];
@@ -51,7 +54,7 @@ window.DChatAppLinks = (() => {
         binary += String.fromCharCode(...bytes.subarray(i,i+8192));
       encoded.push(btoa(binary));
     }
-    return encoded.join(',');
+    return {op:publish ? 'SEND_LISTED' : 'SEND_APP', data:encoded.join(',')};
   }
 
   const format = /^(https?:\/\/[^/\s]+)\/room\/([a-z0-9_-]{2,64})\/([0-9a-f]{48})$/;

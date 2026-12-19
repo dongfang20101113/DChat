@@ -50,6 +50,7 @@ window.DChatMiniApp = (() => {
           clearTimeout(job.timeout);
           job.port.close();
           job.status.textContent = '用户分享 · 隔离运行中，请勿输入密码。';
+          job.card.dispatchEvent(new Event('app-ready'));
           job.expand.hidden = false;
           job.expand.textContent = '展开';
         }
