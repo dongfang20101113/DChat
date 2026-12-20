@@ -174,6 +174,27 @@ p{font-weight:500;color:#e1f1ef;line-height:1.8;margin:9px 0 13px;white-space:pr
 }
 @media(max-width:540px){#rose{top:83px}.horizon #squad{gap:0}.horizon #toast{top:26%;max-width:70vw;white-space:normal}}
 @media(max-height:470px){.horizon #squad{top:4%;left:29%;bottom:auto}.horizon #action{bottom:10%}#rose{top:47px;width:61px;height:61px}}
+.controlRow{display:flex;width:100%;justify-content:space-between;padding:8px 2px;font-size:14px}
+.controlRow input{width:48%;accent-color:#93e8ca}
+.miniFace{width:38px;height:38px;border-radius:50%;vertical-align:middle;margin-right:12px}
+.horizon #rose{left:2%;right:auto;top:20px;width:112px;height:112px}
+.horizon #objective{top:27px;left:calc(2% + 128px)}
+.horizon #goal{font-size:13px;border-radius:0 8px 8px 0}
+.horizon #nav button{background:#143041c9;border:1px solid #fff3c044;font-size:12px;padding:7px 11px}
+.horizon #toast{top:16%}
+.horizon #toolbar button{font-size:12px}
+@media (max-width:840px){.horizon #rose{top:12px;width:76px;height:76px}.horizon #objective{left:calc(2% + 86px);top:13px}.horizon #nav{gap:3px}.horizon #nav button{padding:6px 8px}.horizon #toast{top:22%}}
+@media (max-width:560px){.horizon #objective{left:11px;top:95px}.horizon #nav{display:flex}.horizon #goal{font-size:11px}.horizon #toast{top:29%}}
+@media(max-height:470px){.horizon #squad{left:38%}.horizon #nav{display:grid;grid-template-columns:repeat(3,1fr)}.horizon #objective{max-width:24vw}}
+.horizon #outcome.storyShot{background:linear-gradient(0deg,#081d30db,transparent 60%);backdrop-filter:none;align-items:end}
+.storyShot article{width:min(700px,94vw);margin-bottom:4vh;padding:14px 24px;background:#0f2536e8}
+.storyShot h1{margin:2px 0;font-size:19px}.storyShot p{font-size:16px;margin:6px 0 12px}
+.storyShot #options{justify-content:flex-end}.storyShot #options>button{flex:none}
+@media(max-height:530px){.storyShot article{padding:9px 15px;margin-bottom:1vh}.storyShot p{font-size:13px}.storyShot header{display:none}}
+.interior #guide,.interior #progress,.interior #meter,.interior #nav button:not(#prefs),.interior #rose,.interior #powers,.interior #toolbar,.interior #squad,.interior #hint,.interior #labels,.interior #hitBtn{display:none!important}
+.interior #objective{left:3%}.horizon #action{box-shadow:0 3px 10px #15263638}
+.horizon #toast:not(:empty){animation:arrive .22s ease-out}
+@media (prefers-reduced-motion:reduce){.horizon #toast:not(:empty){animation:none}}
 </style></head>
 <body>
 <canvas id="sea" tabindex="0" aria-label="微光岛探索场景"></canvas>
@@ -230,7 +251,7 @@ THE SOFTWARE.
 'use strict';
 (()=>{
 const horizon=location.hash==='#horizon'||(location.hash!=='#chronicles'&&/\/horizon(?:\.html)?$|Glimmer-Horizon/i.test(location.pathname));
-if(horizon){document.title='微光岛：无界序章 · Glimmer Isle: Beyond the Horizon';document.body.classList.add('horizon')}
+if(horizon){document.title='微光岛：世界的回响 · Glimmer Isle: Echoes of the World';document.body.classList.add('horizon')}
 const T=THREE,$=id=>document.getElementById(id),canvas=$('sea');
 const pi=Math.PI,turn=2*pi,sin=Math.sin,cos=Math.cos,clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
 const vec=(x=0,y=0,z=0)=>new T.Vector3(x,y,z);
@@ -1576,6 +1597,7 @@ function action(){
 
 // Dialogs pause the same simulation clock used by encounters, cooldowns and events.
 function panel(title,copy=''){
+ if(horizon)frontier.menuInput(true);
  paused=true;keys.clear();held=false;stickX=stickY=0;drag=null;
  $('ui').hidden=true;$('labels').hidden=true;$('outcome').hidden=false;$('close').hidden=false;
  text($('title'),title);text($('copy'),copy);
@@ -1584,7 +1606,7 @@ function panel(title,copy=''){
 function lock(){$('close').hidden=true;$('options').querySelector('button')?.focus()}
 function closePanel(){
  paused=false;$('ui').hidden=false;$('labels').hidden=false;$('outcome').hidden=true;
- canvas.focus({preventScroll:true})
+ canvas.focus({preventScroll:true});if(horizon)frontier.menuInput(false)
 }
 function button(title,fn,disabled=false,cls=''){
  const b=document.createElement('button');text(b,title);b.disabled=disabled;b.onclick=fn;b.className=cls;
@@ -1663,7 +1685,7 @@ function prefs(){
  button('减少动态效果 · '+(quiet()?'开':'关'),()=>{s.soft=!s.soft;save();prefs()},reduced.matches);
  paragraph('WASD 移动，拖动旋转，空格冲刺。按住左键普攻，E 技能，Q 爆发，数字键 1–5 换人。火水蒸发，风扩散已附着的元素。');
  button('保存并返回',()=>{save();closePanel()},false,'primary');
- button('进入无界序章',switchBook);
+ button('进入世界的回响',switchBook);
  button('重新启航',()=>{
   panel('清除本次航程？','会覆盖当前进度，无法恢复。');
   button('取消',prefs);button('确认重新开始',()=>{s=fresh();enter(0)})
@@ -1689,7 +1711,7 @@ const frontier=horizon?(()=>{
  const brook=z=>11+5*sin(.16*z);
  const cliff=(x,z)=>step01(0,1,(x-16)*.58)*step01(-34,-42,z)*step01(-70,-59,z);
  // The same continuous field drives tessellation, physics, navigation and the map.
- function height(x,z){
+ function basin(x,z){
   const edge=Math.max(Math.abs(x)-36+2.3*sin(z*.23),z-12+.08*x+1.8*cos(x*.23),-119-z+cos(x*.25));
   const field=step01(-7,-37,z),grove=step01(-69,-87,z);
   const sea=step01(-5,7,edge);
@@ -1698,7 +1720,14 @@ const frontier=horizon?(()=>{
    +7*bell((x+21)/9,(z+9)/10)+7.8*bell((x+17)/10,(z+58)/12)
    +7*cliff(x,z)-4.7*bell((x-8)/4,(z+53)/13)
    +grove*(4.9*bell((x+17)/10,(z+96)/15)+.74*sin(.4*x)-2);
-  y-=grove*step01(6,1,Math.abs(x-brook(z)))*5.2;
+  const spine=x+18+2*sin(z*.25);
+  y+=field*(1-grove)*(.62*sin(x*.39+z*.154)*cos(z*.217)+1.37*bell(spine/3,(z+53)/9));
+  y+=1.6*bell((x+24+2*sin(z*.56))/5,(z+9)/7);
+  const channel=Math.abs(x-brook(z)),depth=step01(-76,-82,z)*step01(4.4,1.23,channel);
+  y+=grove*.66*sin(.58*x-.14*z)*cos(z*.38);
+  y=y*(1-depth)+depth*(-.93+.13*sin(z*.47));
+  y-=2.8*bell((x-11)/4,(z+88)/4.7);
+  y+=5.45*bell((x-11.78)/3.9,(z+76.9)/1.92);
   return y*(1-sea)-sea*2.7
  }
  const facilities=[
@@ -1707,6 +1736,16 @@ const frontier=horizon?(()=>{
   ['home',-23,-53,0],['home',-28,-57,2],['home',21,-97,2],['home',26,-91,0],
   ['home',-28,6,0],['home',-32,1,1],['arch',0,-19,1],['arch',6,-71,0],['ancient',-8,-107,2]
  ];
+ // Keep the full width of the foundation on the same footing, with a soft apron.
+ const pads=facilities.filter(f=>['shop','home','hall','mill','tower'].includes(f[0])).map(([,x,z])=>({x,z,y:basin(x,z)}));
+ function height(x,z){
+  const original=basin(x,z);
+  for(const p of pads){
+   const gap=Math.max(Math.abs(x-p.x),Math.abs(z-p.z));
+   if(gap<4.4)return p.y+(original-p.y)*step01(2.15,4.4,gap)
+  }
+  return original
+ }
  const caves=[[-24,-15],[26,-5],[-25,-44],[25,-58],[-19,-86],[20,-108],[-26,-110],[25,-78]];
  const points=[],byId=new Map();
  function site(id,kind,name,x,z,extra={}){
@@ -1741,14 +1780,14 @@ const frontier=horizon?(()=>{
  trials.forEach(([x,z,seq],i)=>site('r'+i,'seal',['曙光棱镜','织风石','眠叶碑'][i%3],x,z,{seq,dark:i>=12&&i%2===0,high:i===7}));
  ['0','1','2','012'].forEach((seq,i)=>byId.get(journey[i+1][0]).seq=seq);
  caves.forEach(([x,z],i)=>site('c'+i,'cave',['回音窟','琉璃洞','落羽窟','石帆洞','苔井','沉星洞','鹿角窟','银杏洞'][i],x,z-2));
- const views=[[-21,-11],[29,3],[-13,12],[18,-46],[-17,-57],[4,-56],[4,-74],[-19,-96],[6,-110],[19,-102]];
+ const views=[[-19,-9],[29,3],[-13,12],[18,-46],[-17,-57],[4,-56],[4,-74],[-19,-96],[6,-110],[19,-102]];
  views.forEach(([x,z],i)=>site('v'+i,'view',['百帆远眺','螺旋海岸','曜石灯塔','白羽高地','双生风轮','折风峡','落日拱门','雾上之森','月冠古树','镜中天'][i],x,z));
  const commissions=[
   ['邮差','找回灯塔的影子','v2'],['陶工','循海岸寻找釉色','v1'],['观星人','记录第一束光','r0'],['小渔','寻回洞中的漂流瓶','c0'],['画师','登云鸥台写生','v0'],
   ['驯风师','开启升空花','gust'],['守望人','飞抵白羽高地','v3'],['谷仓主','寻找风轮的旧齿轮','c2'],['笛匠','聆听折风峡','v5'],['旅人','激活双风石','r11'],
   ['巡林人','寻访苔井','c4'],['小照','记录古树的年轮','v8'],['守夜人','夜读曙光棱镜','r12'],['渡工','点亮溪东村','b9'],['鹿使','拜访鹿角窟','c6']
  ];
- [[-4,0],[9,0],[9,6],[-25,4],[-7,-7],[-8,-33],[5,-44],[-24,-50],[-5,-52],[4,-68],[-4,-87],[0,-97],[16,-94],[23,-94],[-18,-108]].forEach(([x,z],i)=>site('q'+i,'folk',commissions[i][0],x,z,{task:i}));
+ [[-4,0],[9,0],[9,6],[-25,4],[-6,-6.4],[-8,-33],[5,-44],[-24,-50],[-5,-52],[4,-68],[-4,-87],[0,-97],[16,-94],[23,-94],[-18,-108]].forEach(([x,z],i)=>site('q'+i,'folk',commissions[i][0],x,z,{task:i}));
  const stashes=[[-23,1],[-7,9],[18,-5],[23,-10],[-16,-16],[6,-17],[-8,-25],[24,-27],[-16,-29],[7,-34],[-5,-38],[22,-42],[-29,-48],[2,-50],[28,-54],[-11,-61],[-19,-65],[15,-67],[27,-72],[-27,-74],[15,-80],[-6,-85],[27,-88],[-27,-92],[18,-97],[3,-99],[-23,-102],[24,-104],[1,-117],[-8,-111],[-31,-4],[-22,-23]];
  stashes.forEach(([x,z],i)=>site('x'+i,'chest','微光宝匣',x,z));
  // Local encounters are triggered by proximity and have active-play deadlines.
@@ -1806,8 +1845,8 @@ const frontier=horizon?(()=>{
  });
  function hut(k,x,y,z,c,type){
   const roof=[0x397d8b,0xc65336,0x455890][c],stone=0x778593;
-  k.box(stone,x,y-.38,z,4.26,1.65,3.65);
-  k.box(0xffe7bc,x,y+1.66,z,4,2.9,3.5);
+  k.box(stone,x,y-1.34,z,4.26,3.52,3.65);
+  k.box(z< -76?0x9cb4aa:z< -25?0xe6ad79:0xffe7bc,x,y+1.66,z,4,2.9,3.5);
   for(const d of [-1,1]){
    k.box(bark,x+1.94*d,y+1.68,z+.02,.18,3,3.58);
    k.box(roof,x+1.14*d,y+3.67,z,2.85,.24,4.29,-d*.56);
@@ -1832,8 +1871,24 @@ const frontier=horizon?(()=>{
  }
  function feature(c,k,type,x,z,p){
   const y=height(x,z),block=(a,b,r,h)=>c.solids.push({x:a,z:b,r,top:y+h});
-  if(type==='home'||type==='shop'||type==='hall'){
-   hut(k,x,y,z,p,type);
+  if(x===-28&&z===-57){
+   // The abandoned foundry still contains a broken mold and a meal left for two.
+   k.box(0x706359,x,y-.11,z,4.7,.3,4.1);
+   for(let d of [-1,1])for(let i=0;i<5;i++){
+    const u=x+d*2,b=z-1.62+i*.8;
+    k.box(i%2?0x867467:0x987c68,u,y+.43,b,.33,1.26+.48*sin(i),.79);
+    block(u,b,.27,1.5)
+   }
+   k.box(bark,x,y+.66,z-.55,2.27,.12,.87);
+   for(const d of [-1,1]){
+    k.box(bark,x+.94*d,y+.33,z-.55,.13,.63,.72);
+    k.tube(0xcba66a,x+.58*d,y+.78,z-.55,.157,.14,.208);
+    k.rod(0x704535,[x+d*2,y,z-1.7],[x+d*1.95,y+3.5,z-1.7],.1)
+   }
+   k.rod(bark,[x-2,y+3.45,z-1.7],[x+1.1,y+2.54,z-1.7],.18);
+   k.box(0x467354,x,y+.32,z-1.8,4,.87,.41);
+  }else if(type==='home'||type==='shop'||type==='hall'){
+   hut(k,x,y,z,p,type);joinery(k,x,y,z,p,type);
    for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++)block(x+1.39*a,z+1.16*b,.85,4.4);
    if(type==='hall'){k.tube(0xffeaba,x,y+4.61,z,.81,2,.81);k.tube(0x245470,x,y+6,z,1.15,1.4,0)}
   }else if(type==='mill'||type==='tower'){
@@ -1887,23 +1942,11 @@ const frontier=horizon?(()=>{
  function makeChunk(i,j){
   const c={root:group(scene),wheels:[],solids:[],i,j},k=new Craft(),X=i*tile,Z=j*tile;
   const inside=(x,z)=>Math.floor(x/tile)===i&&Math.floor(z/tile)===j;
-  const tint=new T.Color(),grass=new T.Color(),from=new T.Color();
-  for(let a=0;a<16;a++)for(let b=0;b<16;b++){
-   const x=X+a,z=Z+b,y=height(x,z);
-   const verge=Math.min(Math.abs(x-road(z))-1.35,Math.hypot(x,z)-4.25);
-   const path=1-step01(-.6,1.3,verge+.28*sin(2*x+z));
-   tint.setHex(regions[0].grass).lerp(from.setHex(regions[1].grass),step01(-16,-32,z)).lerp(from.setHex(regions[2].grass),step01(-68,-87,z));
-   tint.lerp(grass.setHex(z< -75?0x829186:0xdeba83),path);
-   if(y<.83)tint.setHex(y<-.45?0x57999c:0xf6d495);
-   if(cliff(x,z)>.01&&cliff(x,z)<.99)tint.setHex(0x958984);
-   tint.multiplyScalar(.93+.116*seeded(x,z)+.06*sin(x*.89+z));
-   const A=[x,y,z],B=[x,height(x,z+1),z+1],C=[x+1,height(x+1,z),z],D=[x+1,height(x+1,z+1),z+1];
-   k.tri(tint,A,B,C);k.tri(tint,B,D,C)
-  }
-  k.bake(c.root,fieldMat,false);
+  pave(c,k,X,Z);
   for(const f of facilities)if(inside(f[1],f[2]))feature(c,k,...f);
   for(const [x,z] of caves)if(inside(x,z))grotto(c,k,x,z);
   if(inside(-4,12)){
+   harbor(k);
    for(let m=0;m<29;m++){
     const z=10+m*.4;k.box(bark,-4,1.2,z,3,.2,.38);
     if(m%5===0)for(const d of [-1,1])k.tube(0x643f33,-4+1.43*d,.51,z,.12,2.49)
@@ -1914,6 +1957,7 @@ const frontier=horizon?(()=>{
     k.tri(n%2?0xf9804f:snow,[x,.86,z],[x,4.83,z],[x+2,1,z]);k.tri(snow,[x,.86,z],[x+2,1,z],[x,4.83,z])
    }
   }
+  dressLandscape(c,k,inside,X,Z);
   if(inside(0,0)){
    for(let d of [-1,1]){
     for(let a=0;a<3;a++){
@@ -1929,25 +1973,41 @@ const frontier=horizon?(()=>{
     }
    }
   }
-  const forest=Z< -68;
+  if(k.pos.length)k.bake(c.root,wallMat);
+  const forest=Z< -68,stand=new Craft();
   for(let n=0;n<(forest?41:14);n++){
    const x=X+seeded(i,j,n+10)*16,z=Z+seeded(j+2,i,n+65)*16,y=height(x,z),v=seeded(x,z);
-   if(y<.72||Math.abs(x-road(z))<3||points.some(p=>dist({x,z},p)<2.35)||facilities.some(f=>Math.hypot(x-f[1],z-f[2])<3.7)||caves.some(([a,b])=>Math.hypot(a-x,b-z)<4.8))continue;
+   if((x< -6&&x> -21&&z> -12&&z<6)||y<.72||pathGap(x,z)<1.37||Math.abs(x)<1.45||points.some(p=>dist({x,z},p)<2.35)||facilities.some(f=>Math.hypot(x-f[1],z-f[2])<3.7)||caves.some(([a,b])=>Math.hypot(a-x,b-z)<4.8))continue;
    const h=(forest?4:2.4)+v*3;
    if(n%4&&(!forest&&n>4||v<.26)){
-    k.ball(forest?0x749eb6:0x94a095,x,y-.12,z,.61,.45,.57);continue
+    k.ball(forest?0x557377:0x939586,x,y-.15,z,.42+v,.31+v*.28,.57,0,v);
+    k.ball(forest?0x659a6b:0xb0b274,x+.08,y+.14,z,.42,.16,.45,0,v);continue
    }
    const col=forest?[0x368584,0x45669a,0x33736e]:z>-23&&v>.61?[0xf696ab,0xffbdba,0xe87393]:[0x528b51,0x86b65d,0xa4cc66];
-   k.tube(bark,x,y+h*.36,z,.32,h,.12,6);c.solids.push({x,z,r:.29,top:y+h});
-   for(let n=0;n<3;n++)k.ball(col[n],x+sin(n*2),y+h-.48+n*.57,z+cos(n*2),1.7,1.43,1.78,0)
+   const wide=forest?.25+v*.29:.23+v*.14;
+   k.tube(forest?0x55434a:bark,x,y+h*.36,z,wide,h,.12,7,.045*sin(n));c.solids.push({x,z,r:.29,top:y+h});
+   canopy(k,x,y,z,h,v,forest,col);
+   stand.tube(forest?0x55434a:bark,x,y+h*.36,z,wide,h,.12,5);
+   stand.ball(col[1],x,y+h,z,2.34,1.97,2.31,0);
+   stand.ball(col[2],x,y+h+1.12,z,1.74,1.24,1.92,0)
   }
   for(let n=0;n<46;n++){
    const x=X+16*seeded(i,n,j+51),z=Z+16*seeded(j,n,i+14),y=height(x,z);
-   if(y<.83||Math.abs(x-road(z))<2||Math.hypot(x,z)<4.6)continue;
-   k.ball(forest?0x8beee8:n%2?0xffefae:0xff824e,x,y+.19,z,.105,.087,.109)
+   if(y<.83||caves.some(([u,v])=>Math.abs(x-u)<2.1&&Math.abs(z-v)<3.7)||pathGap(x,z)<.54||facilities.some(f=>Math.abs(f[1]-x)<2.45&&Math.abs(f[2]-z)<2.16))continue;
+   wildflowers(k,x,y,z,forest,n)
   }
-  if(k.pos.length)k.bake(c.root);
+  if(k.pos.length)c.nearTrees=k.bake(c.root,treeMat);
+  if(stand.pos.length)c.farTrees=stand.bake(c.root,mat,false);
+  setTreeLod(c)
   return c
+ }
+ function setTreeLod(c){
+  const distance=Math.hypot(c.i*tile+8-pos.x,c.j*tile+8-pos.z);
+  const limit=[23,30,37,46][quality];
+  // Hysteresis prevents re-toggling a grove when standing on a threshold.
+  const near=distance<limit+(c.nearTrees?.visible?2:-2);
+  if(c.nearTrees)c.nearTrees.visible=near;
+  if(c.farTrees)c.farTrees.visible=!near
  }
  function details(c,enable){
   if(!!c.detail===enable)return;
@@ -1956,12 +2016,12 @@ const frontier=horizon?(()=>{
   let count=0;
   for(let t=0;t<n;t++){
    const x=c.i*16+16*seeded(t,c.j,c.i),z=c.j*16+16*seeded(t,c.i,c.j+7),y=height(x,z);
-   if(y<.74||Math.abs(x-road(z))<1.8||Math.hypot(x,z)<4.5)continue;
-   const size=.44+seeded(t,33)*(z< -24?1.14:.76);
+   if(y<.74||caves.some(([u,v])=>Math.abs(x-u)<2.1&&Math.abs(z-v)<3.7)||pathGap(x,z)<.66||Math.abs(height(x+.3,z)-y)>.32||facilities.some(f=>Math.abs(f[1]-x)<2.32&&Math.abs(f[2]-z)<2.06))continue;
+   const size=(.55+.48*sin(x*1.1+z*.35)**2)*(.51+seeded(t,33)*(z< -24?1.42:.7));
    m.makeRotationY(t*2.3).scale(vec(size,size,size)).setPosition(x,y-.018,z);
    mesh.setMatrixAt(count,m);mesh.setColorAt(count++,color.setHex(t%14?regions[region(z)].grass:z< -76?0x80fffa:0xffeb85))
   }
-  mesh.count=count;mesh.frustumCulled=false;c.root.add(mesh);c.detail=mesh
+  mesh.count=count;mesh.boundingSphere=new T.Sphere(vec(c.i*16+8,6,c.j*16+8),17);mesh.frustumCulled=true;c.root.add(mesh);c.detail=mesh
  }
  const keyOf=(i,j)=>i+','+j;
  function unload(key,c){
@@ -1993,6 +2053,279 @@ const frontier=horizon?(()=>{
 
 
 
+// Echoes: the road field is shared by the painter, the atlas and vegetation rules.
+ const lanes=[
+  [-15,10,1,6],[-4,6,-4,14],[-8,4,0,2],[-10,-2,9,0],[12,6,0,3],
+  [-7,-9,0,-8],[0,-9,15,-8],[-10,-2,-16,-8],[-15,9,-28,5],
+  [-1,-34,-13,-34],[0,-48,13,-44],[0,-51,-23,-51],[-23,-51,-28,-55],
+  [-3,-94,25,-94],[23,-94,26,-89],[-3,-99,-11,-108],[-13,-96,-6,-101]
+ ].map(([a,b,x,z])=>({a,b,u:x-a,v:z-b,len:(x-a)**2+(z-b)**2,lo:Math.min(b,z)-3,hi:Math.max(b,z)+3}));
+ function pathGap(x,z){
+  let gap=Math.min(Math.abs(x-road(z))-1.28,Math.hypot(x,z)-4.42);
+  for(const l of lanes){
+   if(z<l.lo||z>l.hi)continue;
+   const t=clamp(((x-l.a)*l.u+(z-l.b)*l.v)/l.len,0,1);
+   const dx=x-l.a-l.u*t,dz=z-l.b-l.v*t;
+   gap=Math.min(gap,Math.sqrt(dx*dx+dz*dz)-.93)
+  }
+  return gap
+ }
+ const wallMat=mat.clone(),wetness={value:0};
+ function paintSurface(m,ground){
+  m.customProgramCacheKey=()=>ground?'echo-floor':'echo-wall';
+  m.onBeforeCompile=shader=>{
+   shader.uniforms.weatherWet=wetness;shader.uniforms.echoTime=clock;
+   shader.vertexShader='varying vec3 loc;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n loc=position;');
+   shader.fragmentShader=`varying vec3 loc;uniform float weatherWet,echoTime;
+    float hashCell(vec2 p){vec3 a=fract(p.xyx*vec3(.1031,.103,.0973));a+=dot(a,a.yzx+33.33);return fract((a.x+a.y)*a.z);}
+    float grain(vec2 p){
+     vec2 a=floor(p),w=smoothstep(vec2(0.),vec2(1.),fract(p));
+     return mix(mix(hashCell(a),hashCell(a+vec2(1.,0.)),w.x),mix(hashCell(a+vec2(0.,1.)),hashCell(a+1.),w.x),w.y);
+    }
+   `+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+    vec2 pt=loc.xz;
+    float fade=1.-smoothstep(12.,36.,length(cameraPosition-loc));
+    ${ground?`
+     float field=grain(pt*.37)*.68+grain(pt*1.7)*.32;
+     float rough=grain(pt*18.);
+     float shadow=grain(pt*.68+vec2(.15*sin(echoTime*.6+pt.y),0.));
+     diffuseColor.rgb*=.8+field*.32+fade*(rough-.45)*.18;
+     diffuseColor.rgb*=mix(vec3(1.),vec3(.6,.77,.84)+.5*smoothstep(.35,.63,shadow),1.-smoothstep(-97.,-68.,pt.y));
+     float sand=1.-smoothstep(.03,.81,loc.y);
+     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.89,.65,.36)*(.68+.28*rough),sand);
+     diffuseColor.rgb*=mix(1.,.58,1.-smoothstep(.01,.31,loc.y));
+     float paving=vEcho.x;
+     if(paving>0.){
+      vec2 q=vec2(pt.x*1.26,pt.y*2.1)+vec2(0.,.02*sin(pt.x*3.));
+      q.x+=mod(floor(q.y),2.)*.5;
+      vec2 f=abs(fract(q)-.5);
+      float joint=smoothstep(.432,.495,max(f.x+.029*f.y,f.y));
+      vec3 stone=mix(vec3(.42,.36,.31),vec3(.77,.68,.54),hashCell(floor(q))*.74+.22);
+      stone*=1.-fade*(.37*joint+.12*(.55-rough));
+      float radius=length(pt);
+      if(radius<3.43){
+       float a=atan(pt.x,pt.y);
+       float star=.82+.52*pow(abs(cos(4.*a)),5.);
+       float border=min(abs(radius-3.23),abs(radius-2.96));
+       if(radius<star||border<.068||abs(radius-1.66)<.047)stone=vec3(.16,.33,.36);
+       if(abs(radius-star)<.04||abs(radius-.37)<.09)stone=vec3(.96,.62,.19);
+      }
+      diffuseColor.rgb=mix(diffuseColor.rgb,stone,smoothstep(.05,.93,paving+.23*(field-.5)));
+     }
+     diffuseColor.rgb*=1.-.23*weatherWet;
+    `:`
+     vec2 face=vec2(loc.x+loc.z*.82,loc.y);
+     float grainY=grain(face*vec2(2.2,30.)+grain(face*1.42)*.7);
+     diffuseColor.rgb*=.92+fade*(grainY-.4)*.21;
+    `}`);
+   if(ground){
+    shader.vertexShader='attribute float pavement; varying vec2 vEcho;\n'+shader.vertexShader.replace('loc=position;','loc=position; vEcho=vec2(pavement,0.);');
+    shader.fragmentShader='varying vec2 vEcho;\n'+shader.fragmentShader
+   }
+  }
+ }
+ paintSurface(fieldMat,true);paintSurface(wallMat,false);
+ // Keep near-camera foliage out of the character silhouette without hiding whole chunks.
+ const treeMat=mat.clone();
+ treeMat.onBeforeCompile=shader=>{
+  shader.uniforms.followPoint={value:pos};
+  shader.vertexShader='varying vec3 woodPosition;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n woodPosition=position;');
+  shader.fragmentShader='uniform vec3 followPoint;varying vec3 woodPosition;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+   vec3 span=followPoint+vec3(0.,1.22,0.)-cameraPosition;
+   vec3 ray=woodPosition-cameraPosition;
+   float t=dot(ray,span)/max(dot(span,span),.01);
+   if(t<.97&&t>0.&&length(ray-span*t)<.93+.52*(1.-t))discard;
+   if(length(ray)<3.36||(t>0.&&t<.84&&length(ray-span*t)<2.12))discard;`)
+ };
+ treeMat.customProgramCacheKey=()=>'echo-canopy';
+ function pave(c,k,X,Z){
+  const colors=[],mask=[],samples=[];
+  for(let a=0;a<=16;a++)for(let b=0;b<=16;b++){
+   const x=X+a,z=Z+b,y=height(x,z),w=pathGap(x,z),p=1-step01(-.38,.92,w+.22*sin(2*x+z));
+   const tint=new T.Color(regions[0].grass).lerp(new T.Color(regions[1].grass),step01(-16,-32,z)).lerp(new T.Color(regions[2].grass),step01(-68,-87,z));
+   tint.lerp(new T.Color(z< -75?0x9fa486:0xdec288),p);
+   const slope=Math.max(Math.abs(height(x+.48,z)-y),Math.abs(height(x,z+.48)-y));
+   tint.lerp(new T.Color(0x887b76),step01(.34,.87,slope));
+   tint.multiplyScalar(.91+.12*seeded(x,z)+.11*sin(x*.89+z));
+   samples.push({x,y,z,tint,mask:p*step01(-18,-10,z)*step01(.5,1.05,y)})
+  }
+  for(let a=0;a<16;a++)for(let b=0;b<16;b++){
+   const i=a*17+b;
+   for(const j of [i,i+1,i+17,i+1,i+18,i+17]){
+    const {x,y,z,tint,mask:m}=samples[j];k.pos.push(x,y,z);k.col.push(tint.r,tint.g,tint.b);mask.push(m)
+   }
+  }
+  const mesh=k.bake(c.root,fieldMat,false);
+  mesh.geometry.setAttribute('pavement',new T.Float32BufferAttribute(mask,1))
+ }
+ function crate(k,x,y,z,w){
+  k.box(0xae713d,x,y+w*.5,z,w,w,w);
+  for(const d of [-1,1]){
+   k.box(0x744531,x,y+w*.5,z+w*.512,w*1.29,.064,.043,d*.77);
+   k.box(bark,x+w*.425*d,y+w*.5,z,.072,w*1.04,w*1.04)
+  }
+ }
+ function joinery(k,x,y,z,c,type){
+  const wood=0x704635,teal=0x286473,trim=0xffdf9e;
+  k.box(wood,x,y+4.44,z,.24,.19,4.57);
+  k.box(0xa86848,x,y+3.62,z+1.8,.126,1.2,.13);
+  for(const d of [-1,1]){
+   for(let i=1;i<=7;i++){
+    k.box(c===1?0x983f30:0x244762,x+d*i*.32,y+4.52-i*.20,z,.094,.095,4.36,-d*.56)
+   }
+   k.box(wood,x+d*2.32,y+2.94,z,.16,.21,4.56);
+   k.rod(wood,[x+d*1.85,y+2.4,z+1.8],[x+d*2.36,y+3.1,z+1.8],.065);
+   k.box(wood,x+d*.58,y+1.29,z+1.86,.14,2.41,.18);
+   k.box(wood,x+d*1.23,y+1.57,z+1.92,.86,.068,.055);
+   k.box(teal,x+d*1.76,y+1.58,z+1.84,.21,1.2,.085);
+   for(let i=0;i<6;i++)k.box(trim,x+d*1.76,y+1.16+i*.16,z+1.9,.19,.035,.03);
+   for(let i=0;i<3;i++)k.box(0xc6ae94,x+1.75*d,y+.33+i*.31,z+1.83,i%2?.42:.68,.28,.18)
+  }
+  for(let i=0;i<3;i++)k.box(0xcdb295,x,y+.1+i*.12,z+2.17-i*.14,1.63-.14*i,.19,.55);
+  k.ball(gold,x+.34,y+1.24,z+1.94,.071);
+  if(type!=='shop'){
+   k.tube(wood,x,y+3.45,z+1.81,.37,.12,.37,12,0,pi/2);
+   k.ball(0x88c3c8,x,y+3.45,z+1.9,.27,.27,.063,2)
+  }else{
+   for(let d of [-1,1])k.tube(wood,x+1.81*d,y+1.24,z+2.87,.057,2.56);
+   k.box(teal,x,y+2.92,z+1.96,2.32,.49,.21);
+   for(let j=-2;j<=2;j++)k.box(gold,x+.38*j,y+2.93,z+2.09,.14,.14,.066,.77);
+   const u=x+1.14,v=z+3.1;
+   crate(k,u,y,v,.77);crate(k,u+.79,y,v,.58);
+   for(let j=0;j<8;j++)k.ball(j%2?0xe54d25:0xf8b238,u+.23*cos(j*1.53),y+.84+.15*(j>5),v+.21*sin(j*1.53),.132)
+  }
+  k.box(wood,x,y+.43,z-1.85,4.23,.15,.18);
+  k.box(0x626b75,x+1.3,y+4.81,z-.56,.62,.19,.67)
+ }
+ function harbor(k){
+  for(const d of [-1,1]){
+   for(let n=0;n<5;n++){
+    const x=-4+d*1.43,z=10+n*2;
+    k.rod(0xedc98e,[x,1.73,z],[x,1.51,z+1],.028);
+    k.rod(0xedc98e,[x,1.51,z+1],[x,1.73,z+2],.028);
+    k.tube(0xf2b765,x,1.74,z,.15,.12)
+   }
+  }
+  for(let j=0;j<2;j++){
+   const x=-5+j*.68;crate(k,x,1.31,14,.62);
+   k.tube(0x895639,x,1.72,18,.32,.84,.32,10);
+   for(let n=0;n<3;n++)k.tube(n===1?0xc58e56:navy,x,1.43+.25*n,18,.334,.047,.334,10)
+  }
+  for(let i=0;i<3;i++){
+   const x=2+i*5,z=19+i*1.6;
+   k.rod(0x774936,[x-1.42,.69,z],[x,4.88,z],.022);
+   k.tri(0x308399,[x-.06,1.24,z],[x-1.3,1.24,z],[x-.06,4.45,z]);
+   k.tri(0xff6741,[x,5,z],[x,4.61,z],[x+.9,4.81,z])
+  }
+ }
+
+
+
+ function bridgeY(x){const t=clamp((x-3)/11,0,1);return .12+height(3,-94)*(1-t)+height(14,-94)*t+sin(pi*t)*1.02}
+ function canopy(k,x,y,z,h,v,forest,col){
+  const phase=v*turn,spread=forest?.88+v:1.13+.4*v;
+  for(let j=0;j<4;j++){
+   const a=phase+j*1.75,u=sin(a),w=cos(a),X=x+u*spread,Z=z+w*spread,H=y+h-.64+.62*j;
+   k.rod(forest?0x4a3741:bark,[x,y+h*.54,z],[X,H,Z],.16,.058);
+   k.rod(forest?0x55434a:bark,[x,y+.48,z],[x+u*.96,height(x+u*.96,z+w*.96)-.01,z+w*.96],.18,.035);
+   k.ball(col[j%3],X,H,Z,1.34+.57*v,1.07+.46*sin(a)**2,1.46,1,a);
+   k.ball(col[(j+1)%3],X+.86*u,H+.19,Z+.86*w,.91,.64,.85,0,a);
+   if(forest&&j%2===0){
+    const steps=4+Math.floor(v*5);
+    for(let i=0;i<steps;i++){
+     const U=X+u+.103*sin(i*.75);
+     k.rod(0x37765b,[U,H-i*.33,Z],[X+u+.103*sin((i+1)*.75),H-(i+1)*.33,Z],.032);
+     k.ball(i===steps-1?0x87ecda:0x498763,U,H-i*.33,Z,.127,.22,.063,0,i%2?.59:-.59)
+    }
+   }
+  }
+  k.ball(col[2],x,y+h+1.16,z,1.97,1.55,1.74,1)
+ }
+ function wildflowers(k,x,y,z,forest,n){
+  const plain=!forest&&z< -24,shade=forest?0x599577:0x79a24f;
+  const color=forest?(n%2?0x91efea:0xafa1f4):plain?[0xfff6b4,0xf3eaff,0xe99481][Math.floor(Math.abs(sin(x*.25+z*.13))*3)%3]:0xffbc63;
+  for(let j=0;j<(plain?5:2);j++){
+   const X=x+.34*sin(n+j*2.3),Z=z+.32*cos(j*1.4),Y=height(X,Z);
+   const h=.21+.19*sin(j*3.4+n)**2;
+   k.rod(shade,[X,Y-.09,Z],[X,Y+h,Z],.018,.011,3);
+   k.ball(color,X,Y+h,Z,.096,.069,.096);
+   k.ball(shade,X+.063,Y+.09,Z,.056,.16,.043,0,-.8)
+  }
+ }
+ function dressLandscape(c,k,inside,X,Z){
+  if(inside(7,-94)){
+   for(let j=0;j<24;j++){
+    const x=3+j*11/23,y=bridgeY(x);
+    k.box(j%3?0x875840:0x9a6b4d,x,y-.117,-94,.495,.214,2.65,Math.atan2(bridgeY(x+.2)-bridgeY(x-.2),.4));
+    for(const d of [-1,1]){
+     const z=-94+d*1.22;
+     if(j%4===0||j===23)k.tube(0x684a40,x,(y-1.1)/2,z,.091,y+2.97);
+     if(j<23)k.rod(0xc2a274,[x,y+.78,z],[x+11/23,bridgeY(x+11/23)+.78,z],.051)
+    }
+   }
+  }
+  if(inside(11,-81)){
+   // Spring spilling over the north edge of the basin.
+   const flow=new Craft();
+   for(let i=0;i<12;i++){
+    const x=10.75+i*.18,z=-81+.1*cos(i),h=height(x,z+3.7);
+    for(let j=0;j<12;j++){
+     const a=j*.31,b=(j+1)*.31;
+     const waterline=d=>Math.max(height(x,z+d)+.13,h*(d/3.7)**1.6);
+     flow.rod(i%3?0x67dce0:0xbef9ed,[x,waterline(a),z+a],[x,waterline(b),z+b],.133,.136,5)
+    }
+    flow.ball(0xd9ffff,x,.1,z-.23,.31,.22,.41)
+   }
+   c.cascade=flow.bake(c.root,flat,false)
+  }
+  if(inside(-19,-9)){
+   const y=height(-19,-9);
+   k.tube(0x965934,-19,y-.57,-9,2.04,1.18,2.04,12);
+   for(let n=-3;n<=3;n++){
+    const a=n*.48+1.95,x=-19+1.86*sin(a),z=-9-1.86*cos(a);
+    const ground=Math.min(y-.6,height(x,z)-.41);
+    k.tube(0x714031,x,(ground+y+.82)/2,z,.084,y+.82-ground);
+    if(n<3)k.rod(0x8d684a,[x,y+.7,z],[-19+1.86*sin(a+.48),y+.7,-9-1.86*cos(a+.48)],.076)
+   }
+  }
+  if(inside(16,-51))for(let j=0;j<22;j++){
+   const z=-41-j*.86,x=16.47+sin(j*.72)*.18,y=height(16,z);
+   for(let n=0;n<3;n++)k.ball([0x73645e,0x938079,0x716464][n],x+.44*n,y+n*1.64,z,.72,1.4+.42*cos(j),1.07,0,-.32);
+  }
+  if(inside(-15,10)){
+   const y=height(-15,10);
+   for(let i=0;i<12;i++){
+    const a=i*turn/12;
+    k.rod(navy,[-15+sin(a)*1.47,y+8,10+cos(a)*1.47],[-15+sin(a)*1.47,y+8.68,10+cos(a)*1.47],.046);
+    k.rod(gold,[-15+sin(a)*1.47,y+8.68,10+cos(a)*1.47],[-15+sin(a+turn/12)*1.47,y+8.68,10+cos(a+turn/12)*1.47],.037)
+   }
+   k.box(bark,-15,y+1,11.46,1.13,2.15,.33)
+  }
+  if(inside(-10,-86)){
+   const y=height(-10,-86);
+   for(const d of [-1,1])k.box(0xc9965e,-10+d*.86,y+1,-86,.15,2.75,3.6,-d*.73);
+   k.rod(bark,[-12,y+.29,-83.7],[-9,y+.34,-84],.29)
+  }
+  if(inside(-21,-101)){
+   for(let j=0;j<28;j++){
+    const x=-21+sin(j*.69)*3,z=-101+cos(j*.69)*2.6;
+    wildflowers(k,x,height(x,z),z,true,j)
+   }
+   k.tube(0x537575,-21,height(-21,-101),-101,1,.68,1.1,9)
+  }
+  for(let n=0;n<92;n++){
+   const x=X+16*seeded(X,n,Z),z=Z+16*seeded(Z+6,n,X),y=height(x,z);
+   if(Math.abs(y)>.57||y<-.14)continue;
+   if(z< -70){
+    k.ball(0x789494,x,y-.03,z,.13,.095,.19);
+    for(let d=-1;d<=1;d++)k.tube(0x5e9759,x+.064*d,y+.24,z,.042,.62,0,4,d*.29)
+   }else if(n%7===0)k.rod(0xb48a67,[x,y,z],[x+.71,y+.1,z-.27],.076,.104);
+   else k.ball(n%2?snow:0xf6ada6,x,y+.08,z,.093,.051,.113,0,n)
+  }
+ }
+
+
+
  let sky,water,moon,orb,skyColor;
  const seaColor={value:0},sunDir={value:vec()};
  function heavens(){
@@ -2017,9 +2350,16 @@ const frontier=horizon?(()=>{
    for(let m=0;m<4;m++)k.ball(0xfff8eb,x+m*3,h+cos(m*3),z,6,2+sin(i+m),4,1)
   }
   open.clouds=k.bake(scene,mat,false);
-  for(let i=0;i<42;i++){
-   const a=i*turn/42;
-   k.ball(0x628193,69*cos(a),-4,69*sin(a),8,8+11*seeded(i,3),12)
+  for(let j=0;j<2;j++){
+   const summit=(i,isTop)=>{
+    const a=i*turn/154,r=58+j*14+3*sin(7*a)+cos(19*a);
+    const peak=7+4*sin(7*a)+3*sin(13*a)+1.8*cos(34*a)+j*6;
+    return [cos(a)*(r+(isTop?3:0)),isTop?peak:-4,sin(a)*(r+(isTop?3:0))]
+   };
+   for(let i=0;i<154;i++){
+    const a=summit(i,0),b=summit(i+1,0),p=summit(i,1),q=summit(i+1,1);
+    k.tri(j?0x8192b4:0x5e8891,a,b,p);k.tri(j?0x829ab3:0x678e96,b,q,p)
+   }
   }
   open.peaks=k.bake(scene,mat,false);
   water=new T.Mesh(shape('wideSea',()=>new T.PlaneGeometry(380,480)),new T.ShaderMaterial({
@@ -2055,7 +2395,9 @@ const frontier=horizon?(()=>{
   light.intensity=.84-.35*v;sun.intensity=.89-.54*v-.21*seaColor.value;
   scene.fog.color.lerp(open.haze.setHex(regions[zone].fog).lerp(nightFog,v),1-Math.exp(-dt*2));
   scene.fog.density=.031+(quality===0?.013:0)+climate.mist*.041+(zone===2?.009:0);
-  clock.value=t
+  for(const c of chunks.values())if(c.cascade)c.cascade.position.y=.049*sin(8*t);
+  sun.color.setRGB(1,.8+.17*Math.abs(sin(angle)),.62+.31*Math.abs(sin(angle))).lerp(moonLight,v);
+  wetness.value=climate.rain;clock.value=t
  }
 
 
@@ -2067,7 +2409,7 @@ const frontier=horizon?(()=>{
    case 'folk':case 'market':{
     const dye=[[0x206378,0x573638,0x433959],[0xae4935,0xffc484,0x883334],[0x674483,0xbb9fcd,0x30274b],[0x278568,0xc8874d,0x165455],[0x925874,0x734b35,0x3b2434]][variant];
     const h=hero(-1,['','','#ffc363',...dye]);
-    h.root.visible=true;h.arms[1].children.at(-1).visible=false;root.add(h.root);
+    root.userData.rig=h;h.root.visible=true;h.arms[1].children.at(-1).visible=false;root.add(h.root);
     root.scale.setScalar(.79+.043*variant);if(variant!==2)k.tube(variant%2?0x62a08c:0xf3ae56,0,2.04,0,.57,.113,.38,12);
     if(variant!==2)k.tube(variant%2?0x216684:snow,0,2.12,0,.36,.16,.28);break
    }
@@ -2082,6 +2424,9 @@ const frontier=horizon?(()=>{
    case 'camp':
     for(let i=0;i<8;i++)k.ball(0x826656,.57*sin(i*.786),.15,.57*cos(i*.786),.24,.19,.24);
     k.ball(0xffab3b,0,.42,0,.32,.7,.35);break;
+   case 'relic':
+    k.box(bark,0,.39,0,.73,.78,.57);k.box(gold,0,.81,0,.82,.095,.62);
+    k.box(snow,0,.92,0,.67,.076,.48,0,.09);k.ball(0x63f4f8,0,1.22,0,.104,.22,.104);break;
    case 'view':
     k.rod(bark,[0,0,0],[0,1.56,0],.057);k.box(0xf9f2da,.34,1.25,0,.74,.41,.043);break;
    default:
@@ -2119,7 +2464,12 @@ const frontier=horizon?(()=>{
    if(!obj){
     const variant=p.kind==='folk'?(p.task===undefined?0:1+p.task%4):0,key=p.kind+variant;
     obj=pool.get(key)?.pop()||model(p.kind,variant);obj.userData.key=key;
-    actors.set(p.id,obj);obj.visible=true;obj.position.set(p.x,floorAt(p.x,p.z),p.z)
+    actors.set(p.id,obj);obj.visible=true;obj.position.set(p.x,floorAt(p.x,p.z),p.z);
+    if(p.kind==='chest'||p.kind==='cave'){
+     const h=floorAt(p.x,p.z);
+     obj.rotation.z=clamp(Math.atan2(floorAt(p.x+.46,p.z)-floorAt(p.x-.46,p.z),.92),-.31,.31);
+     obj.position.y=h-.057
+    }
    }
    if(p.kind==='folk'){
     const x=p.x+.84*sin(s.time*.19+p.x)*(night.value>.53?.22:1);
@@ -2129,7 +2479,8 @@ const frontier=horizon?(()=>{
    const halo=obj.userData.halo;
    halo.material.color.set(s.done[p.id]?'#7dffe4':p.seq?powers[+p.seq[0]][1]:'#ffda86');
    halo.visible=d<9||p.kind==='beacon';
-   const gap=dist(obj.position,pos);
+   const priority=p.id===s.route||(!s.route&&nextStory()===p);
+   const gap=dist(obj.position,pos)-(priority&&dist(obj.position,pos)<2.22?2:0);
    if(gap<best&&Math.abs(pos.y-obj.position.y)<2.35){active=p;best=gap}
   }
   if(s.fight)active=null;
@@ -2139,11 +2490,11 @@ const frontier=horizon?(()=>{
  }
  function goal(){
   if(s.route==='pin'&&s.pin)return s.pin;
-  return byId.get(s.route)||byId.get(journey[s.step]?.[0])
+  return byId.get(s.route)||nextStory()
  }
  function guideTo(id,auto=false){
-  s.route=id;path=[];closePanel();open.best=Infinity;open.stuck=0;
-  if(auto&&goal())path=[goal()];
+  s.route=id;path=[];closePanel();open.best=Infinity;open.stuck=0;open.retries=0;
+  if(auto&&goal())path=trail(goal());
   dirty=true
  }
  function award(p,qty=1){
@@ -2188,7 +2539,7 @@ const frontier=horizon?(()=>{
   ripple(pos,3,powers[i][1]);shower(pos,powers[i][1],17);fx(1170+i*250,.16);
   if(i===1&&p?.id==='gust'){interact();return}
   if(!p||s.done[p.id]||!p.seq){toast(powers[i][0]+' · '+['照亮附近的星辉痕迹','风托起滑翔翼','林间光蕊绽放'][i]);return}
-  if(journey.some(j=>j[0]===p.id)&&journey[s.step]?.[0]!==p.id){toast('先完成日志中的上一段旅程');return}
+  if(journey.some(j=>j[0]===p.id)&&nextStory()?.id!==p.id){toast('先完成日志中的上一段旅程');return}
   if(p.id==='r6'&&!s.done.b4){toast('碑底刻着风车 · 先点亮风车岭');return}
   if(p.id==='r16'&&(!s.done.v7||!s.done.v8)){toast('先记录雾上之森与月冠古树');return}
   if(p.dark&&night.value<.57){toast('月色下才有影子 · 在营地等到入夜');return}
@@ -2204,7 +2555,9 @@ const frontier=horizon?(()=>{
   if(line)talk(p.name,line[2]+(p.id==='lamp'?' 琥桃加入小队。':p.id==='leaf'?' 霁舟加入小队。':''),'继续探索',closePanel)
  }
  function interact(){
-  scan();const p=active;if(!p||paused)return;path=[];
+  if(open.room){readClue();return}
+  scan();const p=active;if(!p||paused)return;path=[];open.touch=s.time+.43;
+  if(p.kind==='relic'){relic(p);return}
   if(p.kind==='hunt'){
    const left=Math.ceil(s.deadlines[p.id]-s.time);
    if(left<=0){toast('等待下一波潮汐');return}
@@ -2212,7 +2565,10 @@ const frontier=horizon?(()=>{
   }
   if(p.kind==='beacon'){if(!s.done[p.id])award(p);else atlas();return}
   if(p.id==='letter'){
-   if(!s.step)talk(p.name,journey[0][2],'寻找日晷',()=>{award(p);guideTo('lamp',true)});
+   if(!s.step){
+    sceneText('序章 · 微光初现','领航员阿棠','外海那座岛昨天又出现了。水手都说是雾，我却在旧灯塔听见了母亲的敲门声。替我去看看，好吗？',p);
+    button('调查旧灯塔',()=>{award(p);guideTo('log',true)},false,'primary')
+   }
    else talk(p.name,s.choice?'今天又有一条远航的船靠岸了。':'去看看刻在石碑上的星痕吧。','航行日志',logbook);
    return
   }
@@ -2224,7 +2580,11 @@ const frontier=horizon?(()=>{
      if(ready)award(p,3);else{s.accepted[p.id]=true;guideTo(id);save()}
     });return
   }
-  if(['market','camp'].includes(p.kind)){market();return}
+  if(p.kind==='market'){
+   panel('港湾杂货铺','阿梨把刚卸下的木箱当作临时货架。柜台上摊开了新一本航货账。');
+   button('进入店里',()=>insideRoom('shop'));button('购买补给',market);return
+  }
+  if(p.kind==='camp'){market();return}
   if(p.id==='end'){
    if(s.step<5){toast('星盘在等待失落的航线');return}
    if(s.choice){ending();return}
@@ -2239,12 +2599,16 @@ const frontier=horizon?(()=>{
    }else toast('装置已点亮');
    return
   }
+  if(p.id==='v0'){
+   award(p);clearInput();path=[];open.overlook={yaw,tilt};
+   yaw=game.viewYaw=-2.12;tilt=game.viewTilt=.29;current.root.visible=false;picture();return
+  }
   if(s.done[p.id]){archive();return}
   award(p,p.kind==='cave'?4:1)
  }
  function ending(){
   panel(s.choice===1?'归港的群星':'云上的航路',s.choice===1?'碎光落进每一扇窗，漫长海夜有了灯火。阿棠把第一张新海图交到了孩子们手里。':'星盘转向天空。一座失落大陆的轮廓浮出云海，你把空白的那一页留给了明天。');
-  button('继续漫游',closePanel);button('探索手记',archive)
+  button('继续漫游',closePanel);button('追踪彼岸的回信',()=>{closePanel();warp('b0');guideTo('mail',true)});button('探索手记',archive)
  }
 
 
@@ -2254,6 +2618,7 @@ const frontier=horizon?(()=>{
   const a=Math.floor(x),b=Math.floor(z),u=x-a,v=z-b;
   const h=u+v<1?height(a,b)*(1-u-v)+height(a+1,b)*u+height(a,b+1)*v:
    height(a+1,b+1)*(u+v-1)+height(a+1,b)*(1-v)+height(a,b+1)*(1-u);
+  if(Math.abs(z+94)<1.26&&x>=3&&x<=14)return Math.max(h,bridgeY(x));
   return Math.abs(x+4)<1.55&&z>=10&&z<=21.5?Math.max(1.30,h):h
  }
  function resolve(p,r){
@@ -2276,6 +2641,7 @@ const frontier=horizon?(()=>{
   else if(pos.y-floorAt(pos.x,pos.z)>.46)flight=2
  }
  function move(dt){
+  if(open.overlook)return;
   const h=floorAt(pos.x,pos.z),wet=h<-.45&&pos.y<-.39,run=(keys.has('ShiftLeft')||open.run)&&charge>1;
   const speed=wet?3.28:flight===2?7.7:run?7.45:4.6;
   if(game.sprint&&!wet)velocity.copy(dashDir).multiplyScalar(6+16*game.sprint/.19);
@@ -2318,7 +2684,9 @@ const frontier=horizon?(()=>{
    if(wet)warp('b0','体力耗尽 · 海风送你回港')
   }
   landing=Math.max(0,landing-dt);
-  game.run=clamp(velocity.length()/4.6,0,1);
+  const stride=velocity.length();
+  open.gait=(open.gait||0)+dt*clamp(stride*2.42,0,20);
+  game.run+=(clamp(stride/4.6,0,1)-game.run)*(1-Math.exp(-dt*21));
   if(game.run>.06&&!game.cast){
    const diff=Math.atan2(velocity.x,velocity.z)-current.root.rotation.y;
    current.root.rotation.y+=Math.atan2(sin(diff),cos(diff))*(1-Math.exp(-dt*20))
@@ -2342,6 +2710,9 @@ const frontier=horizon?(()=>{
   const h=current,t=game.t;
   const shadow=h.root.children.find(o=>o.material===shade);shadow.position.y=.025+floorAt(pos.x,pos.z)-pos.y;
   h.head.rotation.x=0;h.torso.position.y-=landing*.69;
+  const reach=Math.max(0,(open.touch||0)-s.time);
+  if(reach>0){const f=sin(pi*reach/.43);h.torso.rotation.x+=f*.25;h.arms[1].rotation.x-=f*1.5}
+  h.torso.rotation.z=.036*sin(open.gait||0)*game.run;
   if(mode==='攀爬'){
    h.root.position.x-=.18*walk.x;h.root.position.z-=.18*walk.z
   }
@@ -2365,17 +2736,23 @@ const frontier=horizon?(()=>{
  }
  const camGoal=vec(),look=vec();
  function cameraStep(dt){
-  const rate=1-Math.exp(-dt*21);
+  const rate=1-Math.exp(-dt*s.controls.smoothing);
   game.viewYaw+=(yaw-game.viewYaw)*rate;game.viewTilt+=(tilt-game.viewTilt)*rate;
   game.kick*=Math.exp(-dt*18);
   focusPoint.lerp(aim.copy(velocity).clampLength(0,5).multiplyScalar(.123).add(pos),1-Math.exp(-dt*16));
+  if(open.overlook){
+   const a=game.viewYaw,h=game.viewTilt;
+   camera.position.set(-18.3,height(-19,-9)+2.92+(s.zoom-7.8)*.41,-9.2);
+   camera.lookAt(camera.position.x-sin(a)*cos(h),camera.position.y-sin(h),camera.position.z-cos(a)*cos(h));camera.updateMatrixWorld();return
+  }
   const a=game.viewYaw,pitch=game.viewTilt+.11*game.zoom;
   look.copy(focusPoint);
   // Leading the player into a steep wall can put the entire camera ray below ground.
   if(mode==='攀爬'||floorAt(look.x,look.z)>pos.y+.32)look.copy(pos);
   look.y=Math.max(pos.y-.16,look.y)+1.2;
   camGoal.set(sin(a)*cos(pitch),sin(pitch),cos(a)*cos(pitch));
-  let length=s.zoom+game.zoom*1.84+(quiet()?0:.53*game.glide-.18*game.kick);
+  open.zoom+=(s.zoom-open.zoom)*(1-Math.exp(-dt*12));
+  let length=open.zoom+game.zoom*1.84+(quiet()?0:.53*game.glide-.18*game.kick);
   for(let d=1;d<=5;d+=.5){
    const h=floorAt(look.x+sin(a)*d,look.z+cos(a)*d);
    const up=Math.min(1.29,Math.atan2(h+.62-look.y,d));
@@ -2394,15 +2771,57 @@ const frontier=horizon?(()=>{
   camera.position.y=Math.max(camera.position.y,floorAt(camera.position.x,camera.position.z)+.51);
   camera.lookAt(look);camera.updateMatrixWorld()
  }
+ // Plot on a small, local grid. Re-evaluate when the next group of trees streams in.
+ function trail(to){
+  const cells=new Map(),blocked=new Set(),last=pos.clone();
+  for(const o of obstacles){
+   const r=o.r+.66;
+   for(let x=Math.ceil(o.x-r);x<=o.x+r;x++)for(let z=Math.ceil(o.z-r);z<=o.z+r;z++)
+    if((x-o.x)**2+(z-o.z)**2<r*r)blocked.add(x*512+z)
+  }
+  const candidates=[];
+  function consider(x,z,parent,step){
+   if(Math.abs(x)>39||z< -124||z>22)return;
+   const id=x*512+z;
+   if(cells.has(id)||blocked.has(id))return;
+   if(!s.done.leaf&&Math.abs(x)<4&&z===-88)return;
+   const d=Math.hypot(x-to.x,z-to.z),q={x,z,d,parent,step,score:d+step};
+   cells.set(id,q);candidates.push(q)
+  }
+  consider(Math.round(last.x),Math.round(last.z),null,0);
+  if(!candidates.length)for(const [x,z] of dirs)consider(Math.round(last.x)+x,Math.round(last.z)+z,null,0);
+  while(candidates.length&&cells.size<4500){
+   let j=0;
+   for(let i=1;i<candidates.length;i++)if(candidates[i].score<candidates[j].score)j=i;
+   const q=candidates[j];candidates[j]=candidates.at(-1);candidates.pop();
+   if(q.d<=1.24){
+    const list=[];for(let e=q;e?.parent;e=e.parent)list.unshift(e);
+    return list.concat(to)
+   }
+   for(const [dx,dz] of dirs){
+    const x=q.x+dx,z=q.z+dz;
+    if(cells.has(x*512+z))continue;
+    const deck=Math.abs(z+94)<1.21&&x>=3&&x<=14;
+    const cost=height(x,z)<.2&&!deck?7:1;
+    consider(x,z,q,q.step+cost*(dx*dz?1.414:1))
+   }
+  }
+  return [to]
+ }
  function travel(){
   if(walk.lengthSq()>.01||game.sprint){path=[];return}
   if(!path.length)return;
-  const goal=path[0];
-  if(dist(goal,pos)<1.41){path=[];return}
-  const d=dist(pos,goal);
-  if(open.best>d+.18){open.best=d;open.stuck=0}
-  else if((open.stuck+=1/60)>1.2){path=[];toast('前方有阻碍，请手动绕行');return}
-  walk.set(goal.x-pos.x,0,goal.z-pos.z).normalize()
+  const target=path.at(-1);
+  if(dist(target,pos)<1.24){path=[];return}
+  while(path.length>1&&dist(path[0],pos)<.52){path.shift();open.best=Infinity;open.stuck=0}
+  const q=path[0],d=dist(pos,q);
+  if(open.best>d+.15){open.best=d;open.stuck=0}
+  else if((open.stuck+=1/60)>.85){
+   path=trail(target);open.best=Infinity;open.stuck=0;
+   if(++open.retries>3){path=[];toast('请手动绕过障碍')}
+   return
+  }
+  walk.set(q.x-pos.x,0,q.z-pos.z).normalize()
  }
 
 
@@ -2443,9 +2862,10 @@ const frontier=horizon?(()=>{
   for(let j=0;j<5;j++){const a=ring(1.3,0xc9ffff,.64,.022);scene.add(a);open.air.push(a)}
  }
  function ecology(dt){
+  revealMemories();
   const t=s.time;
   if((open.scan-=dt)<=0){
-   open.scan=.086;scan();
+   open.scan=.086;scan();for(const c of chunks.values())setTreeLod(c);
    for(const a of open.life){
     const {body,type,j}=a;
     if(!a.born||dist(a,pos)>23){
@@ -2552,20 +2972,20 @@ const frontier=horizon?(()=>{
 // HUD, journals and a pan/zoom map sampled directly from the terrain field.
  function setupUI(){
   const nav=$('nav');nav.replaceChildren();
-  for(const [id,title,fn] of [['journal','日志',logbook],['map','地图',atlas],['events','行囊',bag],['prefs','菜单',settings]]){
-   const b=document.createElement('button');b.id=id;b.textContent=title;b.onclick=fn;nav.append(b)
+  for(const [id,title,fn] of [['journal','日志',logbook],['map','地图',atlas],['events','行囊',bag],['party','角色',partyPanel],['prefs','菜单',settings]]){
+   const b=document.createElement('button');b.id=id;b.textContent=title;b.onclick=()=>{if(!open.room||id==='prefs')fn();else toast('离开房间后查看')};nav.append(b)
   }
   $('ui').insertAdjacentHTML('beforeend','<canvas id="rose" width="236" height="236" aria-label="小地图"></canvas><div id="toolbar"><button id="cycle">切换</button><button id="power"></button><button id="jump">跳跃</button></div>');
   $('objective').insertAdjacentHTML('beforeend','<span id="meter"><i></i></span>');
-  $('action').onclick=interact;$('rose').onclick=atlas;$('cycle').onclick=cycle;
+  $('action').onclick=interact;$('rose').onclick=()=>{if(!open.room)atlas()};$('cycle').onclick=cycle;
   $('power').onclick=()=>{start();resonate()};$('jump').onclick=()=>{start();jump()};
   text($('hint'),'G 跳跃 / 滑翔　Shift 奔跑　F 互动　C 切换共鸣　R 释放');
-  $('close').parentElement.firstChild.nodeValue='✦　微光岛　/　无界序章';
+  $('close').parentElement.firstChild.nodeValue='✦　微光岛　/　世界的回响';
   open.cartography=document.createElement('canvas');const img=open.cartography;
   img.width=200;img.height=320;const ctx=img.getContext('2d');
   for(let i=0;i<200;i++)for(let j=0;j<320;j++){
    const x=i*.5-50,z=j*.5-132,y=height(x,z);
-   ctx.fillStyle=y<0?'#175268':y<.7?'#caba89':Math.abs(x-road(z))<1?'#e2c791':y>9?'#c1ac81':['#559378','#94ae60','#326c70'][region(z)];
+   ctx.fillStyle=y<0?'#175268':y<.7?'#caba89':pathGap(x,z)<0?'#e2c791':y>9?'#c1ac81':['#559378','#94ae60','#326c70'][region(z)];
    ctx.fillRect(i,j,1,1);
    ctx.fillStyle='rgba(12,27,48,'+clamp(.08*(height(x+.5,z+.5)-y)+.06,0,.65)+')';ctx.fillRect(i,j,1,1)
   }
@@ -2634,14 +3054,21 @@ const frontier=horizon?(()=>{
  function cycle(){s.power=(+s.power+1)%3;toast(powers[s.power][0]);dirty=true}
  function hud(){
   text($('area'),regions[zone].name);
-  text($('goal'),s.fight?'击退遗迹守卫'+(open.limit?' · '+Math.ceil(open.limit-s.time)+'s':''):s.route&&goal()?'追踪 · '+goal().name:journey[s.step]?.[1]||'自由探索');
+  text($('goal'),s.fight?'击退遗迹守卫'+(open.limit?' · '+Math.ceil(open.limit-s.time)+'s':''):goal()?'追踪 · '+goal().name:'自由探索');
   text($('dust'),mode+'　'+weather[Math.floor(s.time/36)%4]+'　✦ '+s.stars);
   text($('power'),powers[s.power][0]);text($('jump'),flight===2?'收翼':flight?'滑翔':'跳跃');
   $('meter').firstChild.style.transform='scaleX('+charge/100+')';
   if(open.last!==s.power){$('ui').style.setProperty('--energy',powers[s.power][1]);open.last=s.power}
   text($('bossName'),'星轨守望者');
-  $('action').hidden=!active;if(active)text($('action'),'F · '+active.name);
-  const g=goal(),el=$('guide');el.hidden=!g||!!s.fight||active===g;
+  text($('skill').firstElementChild,s.fight?current.el:powers[s.power][0][0]);
+  const chargeLeft=Math.max(0,(open.pulse||0)-s.time);
+  if(!s.fight){
+   const number=$('burst').querySelector('b');
+   text(number,chargeLeft?String(Math.ceil(chargeLeft)):'');
+   number.style.setProperty('--remaining',(chargeLeft*45)+'deg')
+  }
+  $('action').hidden=!active;if(active)text($('action'),label('use')+' · '+active.name);
+  const g=goal(),el=$('guide');el.hidden=!g||!!s.fight||active===g||(!path.length&&dist(pos,g)<7);
   if(!el.hidden){
    const dx=g.x-pos.x,dz=g.z-pos.z;
    const a=Math.atan2(dx*sin(yaw)+dz*cos(yaw),dx*cos(yaw)-dz*sin(yaw));
@@ -2651,9 +3078,11 @@ const frontier=horizon?(()=>{
   if(game.t>=(open.mapAt||0)){drawMap($('rose'),pos.x,pos.z,6,true);open.mapAt=game.t+.12}
  }
  function logbook(){
-  panel('航路日志',journey[s.step]?.[2]||'新航路已经点亮。');
-  if(journey[s.step])button('跟随光灵 · '+journey[s.step][1],()=>guideTo(journey[s.step][0],true),false,'primary mission');
-  else button('回顾结局',ending);
+  const next=nextStory(),page=episode.find(e=>e[0]===next?.id);
+  panel(page?.[4]||'航路日志',page?['灯塔玻璃里留着敲门声。','寻找旧村灶边的两只碗。','月光会把另一行字写在石刻背后。','回到码头尽头，寻找没有邮戳的来信。','进入钟楼下的档案室，查看星图桌。'][episode.indexOf(page)]:journey[s.step]?.[2]||'星盘又响了一次。');
+  if(next)button('跟随光灵 · '+next.name,()=>guideTo(next.id,true),!!s.fight,'primary mission');
+  else button('回顾终幕',finale);
+  button('回响手记',recordMenu);if(s.choice)button('回顾星盘抉择',ending);
   paragraph('风笺港西北的岩壁上，用辉光显现隐匿的碑文。');
   button(s.done.r2?'✓ 隐藏碑文':'循迹 · 隐藏碑文',()=>guideTo('r2'),!!s.done.r2);
   paragraph('隐藏洞穴 · 寻找岩洞深处的星辉');
@@ -2677,6 +3106,14 @@ const frontier=horizon?(()=>{
   paragraph('成就　'+[s.seen.flight?'乘风者':'',s.choice?'织星人':'',s.stars>=10?'拾光者':''].filter(Boolean).join(' · '));
   button('返回行囊',bag)
  }
+ function partyPanel(){
+  panel('同行者','小队强化 '+s.rank+' / 5　·　战斗中按数字键快速换人');
+  const bio=['港口信使，能从余烬里辨出信纸的来处。','听潮人，水流会带来远方说话的声音。','风车看守，随身带着三把没有锁的钥匙。','旧村铸字学徒，想替散落的姓名找到归处。','石九的儿子。他把回家的路画在帽檐里。'];
+  heroes.slice(0,s.party).forEach((h,i)=>{
+   const b=button(h.name+'　'+h.el+'　'+h.hp+' / 100',()=>{closePanel();select(i)},!h.hp,'mission');
+   const img=document.createElement('img');img.src=h.img;img.className='miniFace';img.alt='';b.prepend(img);paragraph(bio[i])
+  })
+ }
  function bag(){
   panel('行囊','星辉碎片 '+s.stars+'　·　星尘 '+s.dust+'　·　强化 '+s.rank+' / 5');
   for(const h of heroes.slice(0,s.party))button(h.name+'　'+h.el+'　'+h.hp+' HP',()=>{closePanel();select(h.id)},!h.hp);
@@ -2685,7 +3122,7 @@ const frontier=horizon?(()=>{
   button('探索图鉴',archive,false,'mission')
  }
  function capture(){
-  render.render(scene,camera);
+  render.render(indoor()||scene,camera);
   canvas.toBlob(blob=>{
    if(!blob)return;
    const a=document.createElement('a');a.href=URL.createObjectURL(blob);
@@ -2693,6 +3130,10 @@ const frontier=horizon?(()=>{
   },'image/png')
  }
  function picture(){
+  if(photo&&open.overlook){
+   current.root.visible=true;yaw=game.viewYaw=open.overlook.yaw;tilt=game.viewTilt=open.overlook.tilt;
+   open.overlook=null;clearInput()
+  }
   photo=!photo;$('ui').hidden=photo;$('labels').hidden=photo;
   if(photo){const b=document.createElement('button');b.id='returnPhoto';text(b,'退出拍照 · P');b.onclick=picture;document.body.append(b);const a=document.createElement('button');a.id='snapshot';text(a,'保存照片');a.onclick=capture;document.body.append(a)}
   else{$('returnPhoto')?.remove();$('snapshot')?.remove()}
@@ -2704,20 +3145,466 @@ const frontier=horizon?(()=>{
   button('强化小队 · 5 星尘',()=>{s.dust-=5;s.rank++;closePanel();save()},s.dust<5||s.rank>=5)
  }
  function settings(){
-  panel('暂停 · 无界序章','G 起跳，再按滑翔。按住 Shift 奔跑，空格冲刺。迎坡攀爬，入水游泳。P 拍照，滚轮调整距离。');
+  panel('暂停 · 世界的回响','空中再次按跳跃键展开滑翔翼。非战斗时用共鸣与回响感知探索世界。');
+  button('操作与视角',controlsMenu);if(open.room)button('离开房间',outside);
   button('继续旅程',closePanel,false,'primary');button('拍照模式',()=>{closePanel();picture()});button('探索图鉴',archive);
   paragraph('画质 · '+['低','中','高','极高'][quality]+'　/　活动地块 '+chunks.size);
   ['低','中','高','极高'].forEach((n,i)=>button(n,()=>{tune(i);save();settings()},i===quality));
   for(const [k,n] of [['sound','环境与音效'],['music','古典配乐'],['soft','减少动态效果']])button(n+' · '+(s[k]?'开':'关'),()=>{s[k]=!s[k];unlock();save();settings()});
   button('体力消耗 · '+(s.effort===1?'标准':'轻松'),()=>{s.effort=s.effort===1?.55:1;save();settings()});
   button('重新开始本篇',()=>{
-   panel('重启无界序章？','仅清除此篇章的本地存档，保留潮汐纪事。');
+   panel('重启世界的回响？','仅清除此篇章的本地存档，保留潮汐纪事。');
    button('取消',settings);button('确认清除',()=>{
     try{localStorage.removeItem(saved);localStorage.removeItem(saved+'.backup')}catch{return}
     open=null;location.reload()
    })
   });
   button('保存并返回潮汐纪事',switchBook,false,'mission')
+ }
+
+
+
+// Walkable interiors reuse the selected rig. The outdoor save position remains the entrance.
+ const rooms=new Map();
+ function buildRoom(vault){
+  const room=new T.Scene(),k=new Craft();
+  room.background=new T.Color(vault?0x112438:0x472b27);
+  const stone=0x5e777b,beam=vault?0x334256:0x69382a,wall=vault?0x456271:0xf4cf93;
+  const lamp=new T.PointLight(vault?0x81f5ff:0xffbe73,1.45,12);
+  lamp.position.set(0,3,-1.6);room.add(lamp,new T.HemisphereLight(0xfff9eb,0xe4bca1,.93));
+  const windowLight=new T.DirectionalLight(vault?0xcddfff:0xffedcc,.72);windowLight.position.set(4,7,3);room.add(windowLight);
+  for(let i=-8;i<=8;i++)k.box(vault?i%2?stone:0x597076:i%2?0xba8353:0xb07845,0,-.1,i*.5,10,.2,.49);
+  k.box(wall,0,2.25,-4.23,10,4.7,.26);
+  for(const d of [-1,1]){
+   k.box(wall,d*5,2,0,.23,4.22,8.5);
+   for(let i=-2;i<=2;i++)k.tube(beam,d*4.73,2,i*2,.18,4.2,.19,8);
+   k.box(beam,0,2.15+d*1.8,-4,10,.23,.18);
+   for(let i=0;i<3;i++)k.box(beam,d*(.85+1.77*i),2,-4,.18,4.28,.23);
+   const shelf=d*3.06;
+   k.box(beam,shelf,1.69,-3.6,2.6,3.41,.65);
+   for(let j=0;j<4;j++){
+    k.box(0xb99669,shelf,.36+j*.74,-3.22,2.65,.084,.48);
+    for(let i=0;i<9;i++){
+     const x=shelf-1.11+i*.27,y=.405+j*.74;
+     const tone=[0x328482,0x9c3e43,0xf2b765,0x435373][(i+j)%4];
+     if(vault||j>1){
+      const h=.35+seeded(i,j)*.26;
+      k.box(tone,x,y+h/2,-3.23,.244,h,.39);k.box(gold,x,y+.11,-3.02,.19,.028,.03)
+     }else{
+      k.tube(tone,x,y+.17,-3.16,.108,.33,.079,7);
+      k.tube(gold,x,y+.36,-3.16,.066,.066)
+     }
+    }
+   }
+   for(let j=0;j<2;j++){
+    const x=d*(1.24+j*1.15);
+    k.tube(beam,x,.49,-1.82,.082,.98);k.tube(beam,x,.49,-.89,.082,.98)
+   }
+   if(!vault)crate(k,3.75*d,0,1.12,.87);
+   else k.tube(0x8bffff,d*3.94,1.23,.73,.22,2.46,.05,6)
+  }
+  k.box(beam,0,.94,-1.38,5.42,.2,1.4);
+  k.box(vault?0x218792:0xac4f35,0,.025,1.4,3.2,.03,4.74);
+  for(const d of [-1,1])k.box(gold,d*1.39,.058,1.49,.04,.025,4.36);
+  k.box(snow,0,1.055,-1.2,1.06,.028,.6,0,.15);
+  for(let j=0;j<4;j++)k.box(0x796246,-.061,1.074,-1.37+j*.087,.68,.01,.02,0,.15);
+  for(let i=0;i<16;i++){
+   const a=i*turn/16;
+   k.box(vault?0x75f1ff:gold,1.03*sin(a),2.49+1.03*cos(a),-3.75,.38,.114,.134,-a)
+  }
+  k.ball(vault?0x99fafa:0xf9b049,0,2.44,-3.76,.26,.57,.16);
+  for(let i=0;i<3;i++)k.box(snow,1.67,1.12+i*.13,-1.37,.66,.114,.51,0,i*.15);
+  k.tube(0x246677,-1.93,1.26,-1.37,.29,.44,.24);
+  for(let j=-2;j<=2;j++)k.rod(0x5b9b48,[-1.93,1.44,-1.37],[-1.93+.147*j,1.84+.16*cos(j),-1.37],.065,.023);
+  if(vault){
+   for(const d of [-1,1]){
+    for(let j=0;j<3;j++){
+     const x=d*(3.52+.33*j);
+     k.tube(0x34495a,x,.13+j*.13,-1.37,.89-j*.13,.29+j*.26,.9-j*.15,8);
+    }
+    k.tube(0x33435b,d*3.88,2.7,-1.37,.35,4.3,.35,7);
+    for(let j=0;j<6;j++)k.tube(j%3?0x69abb0:gold,d*3.88,.78+j*.65,-1.37,.408,.071,.411,7);
+    for(let j=0;j<6;j++){
+     const a=j*.24;
+     k.box(j%3?0x799191:0xa4b7aa,3.9*d*cos(a),3.24+3.5*sin(a),-1.37,.58,.96,.65,d*a)
+    }
+   }
+   for(let j=0;j<16;j++){
+    const a=turn*j/16;
+    k.box(j%2?0x8ce9ed:gold,1.41*sin(a),.084,1.16+1.41*cos(a),.48,.026,.043,0,a)
+   }
+  }
+  k.bake(room,mat,false);
+  return room
+ }
+ function insideRoom(id){
+  if(!rooms.has(id))rooms.set(id,buildRoom(id==='vault'));
+  clearInput();path=[];open.room=id;document.body.classList.add('interior');open.walk=vec(0,0,2.55);open.outsideYaw=yaw;open.outsideTilt=tilt;yaw=0;tilt=.35;
+  rooms.get(id).add(current.root);current.root.rotation.y=pi;current.root.position.copy(open.walk);
+  closePanel();toast(id==='vault'?'地下档案室 · 走到星图桌前':'风笺杂货铺 · 靠近柜台');scan()
+ }
+ function outside(){
+  scene.add(current.root);current.root.position.copy(pos);open.room=null;document.body.classList.remove('interior');clearInput();
+  yaw=game.viewYaw=open.outsideYaw;tilt=game.viewTilt=open.outsideTilt;
+  focusPoint.copy(pos);save();closePanel()
+ }
+ function readClue(){
+  if(open.walk.z>1.29||Math.abs(open.walk.x)>2.96){
+   if(open.walk.z>3.03)outside();else toast('靠近桌上的纸页，或走到地毯南端离开');
+   return
+  }
+  if(open.room==='shop'){
+   panel('柜台 · 阿梨的航货账本','昨日收了两匹灯布，今天却有三张收条。第三张上，写着一座早已从海图消失的岛。');
+   button('查看补给',market);button('抄下第三张收条',()=>{s.seen.invoice=true;save();closePanel();toast('手记更新 · 第三张收条')})
+  }else vaultChoice()
+ }
+ function roomStep(dt){
+  const v=open.walk;
+  readWalk();velocity.lerp(aim.copy(walk).multiplyScalar(3.3),1-Math.exp(-dt*19));v.addScaledVector(velocity,dt);
+  v.x=clamp(v.x,-3.05,3.05);v.z=clamp(v.z,-.22,3.64);
+  if(velocity.lengthSq()>.01){
+   const diff=Math.atan2(velocity.x,velocity.z)-current.root.rotation.y;
+   current.root.rotation.y+=Math.atan2(sin(diff),cos(diff))*(1-Math.exp(-dt*17))
+  }
+  game.run=velocity.length()/4;open.gait=(open.gait||0)+dt*velocity.length()*2.42;
+  game.toast=Math.max(0,game.toast-dt);game.t+=dt;
+  const h=current;h.root.position.copy(v);
+  h.legs[0].rotation.x=sin(open.gait)*game.run*.67;h.legs[1].rotation.x=-h.legs[0].rotation.x;
+  h.torso.rotation.set(0,0,0);h.torso.position.y=.63+.051*game.run*Math.abs(sin(open.gait));
+  const r=clamp(s.zoom*.72,3.3,6),pitch=clamp(tilt,.18,.71);
+  camera.position.set(clamp(v.x+sin(yaw)*r,-4.4,4.4),1.4+sin(pitch)*r,Math.max(-3.62,v.z+cos(yaw)*r*cos(pitch)));
+  camera.lookAt(v.x,1.21,v.z-.76);camera.updateMatrixWorld();
+  $('action').hidden=false;text($('action'),label('use')+(v.z>3.03?' · 返回户外':v.z<1.29?' · 阅读手稿':' · 探索房间'));
+  text($('area'),open.room==='vault'?'地下档案室':'杂货铺');
+  text($('goal'),'靠近桌面阅读 · 回到门口离开');
+  if(!game.toast)text($('toast'),'');
+  render.render(rooms.get(open.room),camera)
+ }
+ function indoor(){return open.room&&rooms.get(open.room)}
+
+
+
+ // Memory chain is interleaved with the existing six landmarks. Their IDs and completion flags never change.
+ const episode=[
+  ['log','灯塔航簿',-14,7,'序章 · 微光初现','阿棠','你听，灯里有人在敲门。三短一长，是我母亲出航前的暗号。她的船没回来，可这盏灯昨天才换了新灯芯。','灯油早已干涸。你伸出手，听见几十年前的港口在玻璃里醒过来。微光留住的，是人的记忆。'],
+  ['mold','废村的字模',-28,-55.1,'第一章 · 风从远方来','琥桃','桌上的两只杯子，一只刻着风轮，一只刻着潮线。岛上把这两家人写成仇敌。可谁会给仇人留一碗热汤呢？','两枚铜模合成完整的航印。风车曾把归帆的消息送进森林。我得给师父写信，我们修错了整整一代的风向。'],
+  ['pool','月影石刻',-12,-98,'第二章 · 森林遗忘的名字','霁舟','我忘了父亲怎样叫我的名字。每当灯塔替我说一次，我就少记得一点。别让它再念了，看看影子。','叶影把铭文分成两行。「记忆可以渡海，不可代人作答。」霁舟在树根上用自己的笔迹写下了名字。'],
+  ['mail','彼岸的回信',-4,19.6,'第三章 · 潮汐彼岸','阿梨','这封信没有邮戳，只有我们失传的结绳。信上问，为什么大寂静那一夜，所有港口都在向同一艘船告别？','海上浮起一排灯。来信者在海图背面画了一扇门，位置正好在议事厅的钟楼下。'],
+  ['vault','钟楼地窖',-7,-8.46,'第四章 · 失落的世界','阿棠','原来大寂静之前，有人把一份记忆抄进了每座灯塔。千百个人从同一场梦中醒来，以为自己就是最后一名船员。','最后一页被撕掉了。是为了阻止灾难，还是为了藏起某个人？阿棠把航簿递给你。']
+ ];
+ episode.forEach(([id,name,x,z])=>site(id,'relic',name,x,z));
+ const lore=[
+  ['invoice','第三张收条','港口的两匹灯布，一匹给塔，一匹寄往旧村。第三张收条盖着彼岸的印章。'],
+  ['garden','无名花园','花匠把名字刻在种子上。只要有一朵花记得朝向海面，这条路就不会断。'],
+  ['campfire','巡林人留下的纸条','若灯塔替你说话，别回答。看叶隙里的月光，跟着树影读。']
+ ];
+ site('garden','relic','无名花园',-21,-101);site('campfire','relic','巡林人营地',-10,-83);
+ const castNotes=[
+  ['阿棠','风笺港 · 领航员','习惯在开市前核对船名，宁可把航路多走一遍。母亲随最后一班邮船失踪，阿梨一直替她保留空信箱。','从执意复原母亲的声音，到愿意听陌生人的回答。'],
+  ['琥桃','风语原野 · 铸字学徒','急性子，遇到疑问就把铜件拆开。跟石九学艺，负责整理风车岭的旧字模。','发现两地曾共用同一副航印，开始修订师父留下的铸字谱。'],
+  ['霁舟','月眠森林 · 记图员','石九的儿子，日落后沿溪流拓印叶影。谨慎寡言，最怕别人替他记住名字。','选择亲手写下家书，拒绝让装置替自己作答。'],
+  ['阿梨','微光岛 · 水手兼店主','笑称自己只相信账本和绳结。每天涨潮前清点货物，受阿棠所托留意无主信件。','第一次把一件没有寄件人的货物送出港。']
+ ];
+ function nextStory(){
+  const id=!s.step?'letter':!s.done.log?'log':s.step<3?journey[s.step][0]:!s.done.mold?'mold':
+   s.step<4?'leaf':!s.done.pool?'pool':s.step<6?journey[s.step][0]:!s.done.mail?'mail':!s.done.vault?'vault':'';
+  return byId.get(id)
+ }
+ function recordMenu(){
+  panel('回响手记','在旅途中解锁的航簿、拓片和口述记录。');
+  for(const [id,,, ,title,who,a,b] of episode)button((s.done[id]?'◆ ':'○ ')+title,()=>{
+   panel(title,who+' · '+a);paragraph(b);button('返回手记',recordMenu)
+  },!s.done[id],'mission');
+  for(const [id,n,what] of lore)if(s.seen[id])paragraph(n+'　'+what);
+  for(const [name,role,life,change] of castNotes)button(name,()=>{
+   panel(name+' · '+role,life);
+   if(s.done[['log','mold','pool','mail'][castNotes.findIndex(a=>a[0]===name)]])paragraph(change);
+   button('返回手记',recordMenu)
+  });
+  button('航路日志',logbook)
+ }
+ function sceneText(title,who,words,site){
+  panel(title,who+'　/　'+words);
+  $('outcome').classList.add('storyShot');
+  const focus=site?vec(site.x,floorAt(site.x,site.z)+1.2,site.z):current.root.position.clone().add(vec(0,1.25,0));
+  open.shot={time:performance.now(),focus,site};
+  if(!open.room)current.root.rotation.y=Math.atan2(focus.x-pos.x,focus.z-pos.z)
+ }
+ function frameShot(t){
+  const shot=open.shot;
+  if(!shot)return;
+  const k=quiet()?1:step01(0,1400,t-shot.time),f=shot.focus;
+  if(!open.room){
+   const anchor=actors.get(shot.site?.id)?.position||f;
+   const dx=pos.x-anchor.x,dz=pos.z-anchor.z,dist=Math.hypot(dx,dz)||1;
+   const mx=anchor.x+dx*.45,mz=anchor.z+dz*.45;
+   const r=5.1-.61*k;
+   let side=1;
+   if(obstacles.some(o=>Math.hypot(o.x-(mx+dz/dist*3.5),o.z-(mz-dx/dist*3.5))<o.r+1.15))side=-1;
+   camera.position.set(mx+side*dz/dist*r,f.y+.87-k*.22,mz-side*dx/dist*r);
+   if(dist<.18)camera.position.set(mx+2.3,f.y+1,mz+4);
+   camera.lookAt(mx,f.y-.47,mz);
+   const rig=actors.get(shot.site?.id)?.userData.rig;
+   if(rig){rig.head.rotation.z=.07*sin(t*.003);rig.arms[0].rotation.x=-.8*sin(pi*k)}
+  }else{
+   camera.position.set(1.65-k*.55,2.64,3.85);camera.lookAt(0,1.07,-1.3)
+  }
+  render.render(indoor()||scene,camera)
+ }
+ function stopShot(){
+  if(!open?.shot)return;
+  open.shot=null;$('outcome').classList.remove('storyShot')
+ }
+ function replay(p){
+  const [id,,,,title,who,a,b]=episode.find(v=>v[0]===p.id);
+  sceneText(title,who,a,p);
+  button('听下去',()=>{
+   sceneText(title,who,b,p);
+   button('收录记忆',commit,false,'primary')
+  },false,'primary');
+  button('跳过演出',commit);
+  function commit(){
+   if(!s.done[id])award(p,3);
+   closePanel();toast('已收录 · '+title,2.5)
+  }
+ }
+ function relic(p){
+  if(p.id==='garden'||p.id==='campfire'){
+   const [,n,words]=lore.find(a=>a[0]===p.id);s.seen[p.id]=true;award(p,2);
+   talk(n,words,'收入手记',closePanel);return
+  }
+  if(p.id==='vault'){insideRoom('vault');return}
+  if(s.done[p.id]){replay(p);return}
+  if(nextStory()!==p){toast('记忆尚未接通 · 先去'+(nextStory()?.name||'港口'));return}
+  if(p.id==='mold'){
+   panel('废村的字模','炉边留着两只吃饭的碗。碗底的磨损与铜模的缺口正好相反。');
+   button('将风轮与潮线相对合拢',()=>replay(p));
+   button('只留下风轮印',()=>{closePanel();toast('印章只剩半圆，缺失的部分像潮水')});return
+  }
+  if(p.id==='pool'){
+   if(night.value<.56){
+    talk('林下的空白','石刻背面长满了遮光的蕨叶。等月亮越过树梢，影子才会落在文字上。','等候月出',()=>{
+     s.time+=(83-s.time%120+120)%120;closePanel();save()
+    });return
+   }
+   panel('月影石刻','蕨叶的影子正在重叠。要让它们停在哪一面？');
+   button('让树影落在碑背',()=>replay(p));
+   button('用辉光照亮正面',()=>{closePanel();toast('光亮吞没了细小的阴影')});return
+  }
+  replay(p)
+ }
+ function vaultChoice(){
+  const p=byId.get('vault');
+  if(s.done.vault){finale();return}
+  if(nextStory()!==p){talk('没有落款的航簿','桌上的锁孔形如一个绳结。需要一封彼岸的信。','合上航簿',closePanel);return}
+  const [, , , ,title,who,a,b]=episode.at(-1);
+  sceneText(title,who,a,p);
+  button('翻到最后一页',decide,false,'primary');button('跳过演出',decide);
+  function decide(){
+   sceneText(title,'阿棠',b);
+   for(const [i,label] of ['公开失落的航簿','把原件交还各岛'].entries())button(label,()=>{
+    s.legacy=i+1;award(p,6);finale()
+   })
+  }
+ }
+ function finale(){
+  const shared=s.legacy===1;
+  sceneText('终幕 · '+(shared?'千灯夜市':'一人一封信'),'阿棠',
+    (shared?'议事厅挂出了每一份证词。争论一直持续到黎明，但没有人再被迫做同一个梦。':'每个港口都收到一张空白的回信纸。几个月后，第一艘船载着不同笔迹的故事回来了。')+
+    (s.choice===1?'海灯照亮归船。':'云层里有另一道光，正向我们眨眼。'));
+  button('回到风笺港',()=>{if(open.room)outside();else closePanel();warp('b0')},false,'primary');
+  button('回响手记',recordMenu)
+ }
+ function memoryScene(){
+  const k=new Craft();
+  k.ball(0xffea84,-15,height(-15,10)+8.58,10,1.32,.56,1.32,2);
+  open.beam=k.bake(scene,flat,false);
+  for(let j=0;j<9;j++){
+   const x=-18+j*5;
+   k.ball(0x758994,x,-.42,38+sin(j*3)*3,3.1,2+sin(j),2);
+   k.ball(0xffe397,x,1.7+sin(j),38+sin(j*3)*3,.18,.48,.18)
+  }
+  open.islets=k.bake(scene,mat,false);
+  for(let i=0;i<10;i++){
+   const a=i*turn/10;
+   k.ball(0xffca53,cos(a)*3,3.32+sin(i)*.21,sin(a)*3,.16,.27,.16);
+   k.tube(0x963c34,cos(a)*3,3.57+sin(i)*.21,sin(a)*3,.14,.08)
+  }
+  open.festival=k.bake(scene,flat,false);
+  for(let i=0;i<7;i++){
+   const x=-6.2+i*.72;k.box(snow,x,2.26+sin(i)*.19,6,.42,.32,.041,i*.06);
+   k.ball(0xb9453f,x,2.25+sin(i)*.19,6.04,.071)
+  }
+  open.post=k.bake(scene,mat,false)
+ }
+ function revealMemories(){
+  open.beam.visible=!!s.done.log;open.islets.visible=!!s.done.mail;
+  open.festival.visible=s.legacy===1;open.post.visible=s.legacy===2;
+  open.post.rotation.y=sin(s.time*.66)*.045
+ }
+
+
+
+// One physical key maps to exactly one exploration action. The older campaign has its own bindings.
+ const bindings={
+  up:['前进','KeyW'],back:['后退','KeyS'],left:['左移','KeyA'],right:['右移','KeyD'],
+  jump:['跳跃 / 滑翔','Space'],dash:['冲刺 / 跑步','ShiftLeft'],use:['互动','KeyF'],
+  skill:['共鸣 / 战技','KeyE'],burst:['回响感知 / 爆发','KeyQ'],cycle:['切换共鸣','KeyR'],
+  map:['地图','KeyM'],bag:['行囊','KeyB'],journal:['日志','KeyJ'],party:['队伍','KeyC'],
+  cursor:['释放指针','AltLeft'],photo:['拍照','KeyP'],archive:['手记','KeyV'],pause:['暂停','Escape'],
+  ...Object.fromEntries(roster.map(([name],i)=>['unit'+i,[name,'Digit'+(i+1)]]))
+ };
+ const direction={up:'KeyW',back:'KeyS',left:'KeyA',right:'KeyD',dash:'ShiftLeft'};
+ const defaults=()=>({keys:Object.fromEntries(Object.entries(bindings).map(([a,v])=>[a,v[1]])),
+  sensitivity:1,smoothing:24,fov:48,invert:false,toggle:false});
+ const pretty=code=>({Space:'空格',ShiftLeft:'左 Shift',ShiftRight:'右 Shift',AltLeft:'左 Alt',AltRight:'右 Alt',Escape:'Esc'}[code]||code.replace(/^(Key|Digit)/,''));
+ const label=id=>pretty(s.controls.keys[id]);
+ let capturing='',restoreLock=false,altHeld=false,dragOnly=false,desiredLock=false,lockedOnce=false;
+ function clearInput(){
+  keys.clear();held=false;drag=null;stickX=stickY=0;open.run=false;velocity.set(0,0,0);walk.set(0,0,0);
+  game.sprint=0;$('stick').firstElementChild.style.transform='';
+ }
+ function releaseMouse(){
+  desiredLock=false;
+  if(document.pointerLockElement===canvas)document.exitPointerLock()
+ }
+ function lockMouse(){
+  if(paused||altHeld||dragOnly||document.hidden||document.pointerLockElement===canvas)return;
+  if(!canvas.requestPointerLock){dragOnly=true;return}
+  desiredLock=true;
+  try{canvas.requestPointerLock()?.catch(()=>{desiredLock=false})}catch{desiredLock=false}
+ }
+ function menuInput(show){
+  stopShot();
+  if(show){
+   if(!paused)restoreLock=!!document.pointerLockElement;
+   releaseMouse();clearInput()
+  }else{
+   capturing='';
+   if(restoreLock&&!altHeld)lockMouse();
+   restoreLock=false
+  }
+ }
+ function cameraInput(dx,dy){
+  const c=s.controls;
+  yaw-=dx*.0047*c.sensitivity;
+  tilt=clamp(tilt+dy*.0034*c.sensitivity*(c.invert?-1:1),-.26,1.29)
+ }
+ function setupPC(){
+  const opts=defaults(),savedOptions=s.controls;
+  s.controls={...opts,...savedOptions};
+  if(!savedOptions?.keys||Object.keys(bindings).some(k=>typeof savedOptions.keys[k]!=='string')||
+     new Set(Object.values(savedOptions.keys)).size!==Object.keys(bindings).length)s.controls.keys=opts.keys;
+  open.zoom=s.zoom;camera.fov=s.controls.fov;camera.updateProjectionMatrix();
+  document.addEventListener('pointerlockchange',()=>{
+   if(document.pointerLockElement===canvas){
+    lockedOnce=true;if(!desiredLock||paused||altHeld)releaseMouse();return
+   }
+   const escaped=desiredLock;desiredLock=false;clearInput();
+   if(escaped&&!paused&&document.hasFocus()&&!document.hidden){
+    if(photo)picture();else{settings();restoreLock=true}
+   }
+  });
+  document.addEventListener('pointerlockerror',()=>{desiredLock=false;toast('点击场景恢复视角 · 也可拖动转向')});
+  document.addEventListener('mousemove',e=>{
+   if(!paused&&(document.pointerLockElement===canvas||dragOnly&&!altHeld&&e.target===canvas&&!drag))cameraInput(e.movementX,e.movementY)
+  });
+  function lost(){
+   altHeld=false;restoreLock=false;releaseMouse();clearInput();path=[]
+  }
+  addEventListener('blur',lost);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)lost()});
+  document.addEventListener('mouseup',()=>held=false);
+  addEventListener('keyup',e=>{
+   const action=lookup(e.code);
+   if(action==='cursor'&&altHeld){altHeld=false;if(lockedOnce&&!paused)lockMouse()}
+   if(direction[action])keys.delete(direction[action])
+  });
+  $('skill').onclick=()=>{start();skillAction()};
+  $('burst').onclick=()=>{start();burstAction()};
+  $('dash').title='冲刺';
+  updateKeys()
+ }
+ function updateKeys(){
+  for(const [id,k] of [['dash','dash'],['skill','skill'],['burst','burst']])text($(id).querySelector('kbd'),label(k));
+  partyUI.forEach((b,i)=>text(b.querySelector('kbd'),label('unit'+i)));
+  text($('hint'),'点击场景控制视角　'+label('cursor')+' 释放指针　'+label('jump')+' 跳跃　'+label('use')+' 互动')
+ }
+ function mouseDown(e){
+  if(e.pointerType==='touch'||dragOnly){
+   canvas.setPointerCapture(e.pointerId);drag={id:e.pointerId,x:e.clientX,y:e.clientY};
+   if(e.pointerType==='touch')return
+  }
+  if(altHeld)return;
+  if(!dragOnly&&!document.pointerLockElement){lockMouse();drag={id:e.pointerId,x:e.clientX,y:e.clientY}}
+  if(e.button===0&&!photo){start();held=true;cast('a')}
+ }
+ function lookup(code){return Object.keys(s.controls.keys).find(k=>s.controls.keys[k]===code)}
+ function skillAction(){if(open.room){readClue();return}if(s.fight)cast('e');else resonate()}
+ function burstAction(){
+  if(s.fight){cast('q');return}
+  if(open.room){readClue();return}
+  if(open.pulse>s.time){toast('感知恢复中 · '+Math.ceil(open.pulse-s.time)+' 秒');return}
+  const relic=points.filter(p=>!s.done[p.id]&&['relic','cave','view'].includes(p.kind)).sort((a,b)=>dist(a,pos)-dist(b,pos))[0];
+  open.pulse=s.time+8;machines.glow=s.time+7;
+  ripple(pos,9,0x9cefff);fx(2700,.24);
+  if(relic){s.route=relic.id;toast('记忆的回声 · '+relic.name);dirty=true}else toast('沿途的回声已收录')
+ }
+ function key(e){
+  if(capturing){
+   e.preventDefault();if(e.repeat)return true;
+   const action=capturing;
+   if(e.code!=='Escape'){
+    if(!/^(Key[A-Z]|Digit[0-9]|Arrow(Up|Down|Left|Right)|Shift(Left|Right)|Alt(Left|Right)|Space|Tab|Backquote|Bracket(Left|Right)|Comma|Period|Enter|Slash)$/.test(e.code)){
+     text($('copy'),'请选字母、数字、方向键或常用功能键。Esc 取消。');return true
+    }
+    const other=lookup(e.code);
+    if(other)s.controls.keys[other]=s.controls.keys[action];
+    s.controls.keys[action]=e.code;updateKeys();save()
+   }
+   capturing='';controlsMenu();return true
+  }
+  if(paused)return e.code!=='Escape';
+  if(e.ctrlKey||e.metaKey)return true;
+  const action=lookup(e.code);if(!action)return true;
+  e.preventDefault();if(e.repeat)return true;
+  if(action==='cursor'){altHeld=true;releaseMouse();clearInput();return true}
+  if(altHeld||e.altKey)return true;
+  if(photo&&['pause','photo'].includes(action)){picture();return true}
+  if(photo&&!direction[action]&&action!=='jump')return true;
+  start();
+  if(direction[action]){
+   path=[];if(open.room&&action==='dash')return true;
+   if(action==='dash'){
+    if(s.controls.toggle)open.run=!open.run;else keys.add('ShiftLeft');
+    if(!s.controls.toggle||open.run)dash()
+   }else keys.add(direction[action]);
+   return true
+  }
+  if(action.startsWith('unit')){if(!open.room)select(+action.slice(4));return true}
+  if(open.room&&!['use','pause','photo','burst'].includes(action))return true;
+  const invoke={pause:settings,jump,use:interact,skill:skillAction,burst:burstAction,cycle,map:atlas,bag,party:partyPanel,journal:logbook,archive,photo:picture};
+  invoke[action]?.();return true
+ }
+ function controlsMenu(){
+  panel('操作与视角','选择动作后按下新键。已占用的按键会互换，Esc 取消编辑。');
+  const c=s.controls;
+  for(const [id,name,min,max,step] of [['sensitivity','灵敏度',.2,3,.1],['zoom','镜头距离',3,13,.25],['fov','视野角度',36,78,1],['smoothing','镜头响应',6,52,1]]){
+   const host=id==='zoom'?s:c,row=document.createElement('label'),out=document.createElement('span'),bar=document.createElement('input');
+   row.className='controlRow';row.append(out,bar);$('options').append(row);
+   Object.assign(bar,{type:'range',min,max,step,value:host[id]});
+   const show=()=>{text(out,name+'　'+Number(host[id].toFixed(2)))};
+   bar.oninput=()=>{host[id]=+bar.value;camera.fov=c.fov;camera.updateProjectionMatrix();show()};
+   bar.onchange=save;show()
+  }
+  button('冲刺 · '+(c.toggle?'切换':'按住'),()=>{c.toggle=!c.toggle;save();controlsMenu()});
+  button('反转纵轴 · '+(c.invert?'开':'关'),()=>{c.invert=!c.invert;save();controlsMenu()});
+  button('恢复默认操作',()=>{s.controls=defaults();s.zoom=7.8;camera.fov=48;camera.updateProjectionMatrix();updateKeys();save();controlsMenu()});
+  button('返回菜单',settings);
+  for(const [k,[title]] of Object.entries(bindings)){
+   const el=button(title+'　'+label(k),()=>{capturing=k;text(el,'请按新键…');el.focus()},k==='pause');
+   el.dataset.bind=k
+  }
  }
 
 
@@ -2742,20 +3629,11 @@ const frontier=horizon?(()=>{
   for(const [i,h] of heroes.entries())[h.hp,h.e,h.q]=s.hp[i];
   if(!heroes.slice(0,s.party).some(h=>h.hp>0))heroes[0].hp=100;
   select(s.unit<s.party&&heroes[s.unit]?.hp>0?s.unit:heroes.findIndex(h=>h.hp>0));
-  heavens();tune(s.quality);scan();setupUI();persist();
+  heavens();tune(s.quality);scan();setupUI();setupPC();memoryScene();persist();
   canvas.addEventListener('wheel',e=>{e.preventDefault();s.zoom=clamp(s.zoom+Math.sign(e.deltaY)*.65,3,13);dirty=true},{passive:false})
  }
  function dodge(){if(charge<12)return false;charge-=12;return true}
- function key(e){
-  if(photo&&(e.code==='Escape'||e.code==='KeyP')){e.preventDefault();picture();return true}
-  if(photo&&['KeyJ','KeyB','KeyM','KeyV','KeyF'].includes(e.code))return true;
-  if(paused||e.altKey||e.metaKey||e.ctrlKey)return false;
-  const activate={KeyJ:logbook,KeyM:atlas,KeyV:archive,KeyB:bag,KeyR:resonate,KeyC:cycle,KeyP:picture,Escape:settings,KeyG:jump};
-  if(e.code==='ShiftLeft'){keys.add(e.code);return true}
-  if(!activate[e.code])return false;
-  e.preventDefault();if(!e.repeat){start();activate[e.code]()}return true
- }
- return {init,key,move,motionPose,cameraStep,travel,interact,resolve,hud,persist,dodge,win,lose}
+ return {frameShot,stopShot,indoor,roomStep,init,key,gait:()=>open.gait||0,mouseDown,cameraInput,menuInput,move,motionPose,cameraStep,travel,interact,resolve,hud,persist,dodge,win,lose}
 })():null;
 
 
@@ -2774,15 +3652,17 @@ addEventListener('keydown',e=>{
  if(horizon)return;
  if(e.code==='KeyJ')journal();if(e.code==='KeyM')mapPanel();if(e.code==='KeyV')eventsPanel()
 });
-addEventListener('keyup',e=>keys.delete(e.code));
+addEventListener('keyup',e=>{if(!horizon)keys.delete(e.code)});
 canvas.oncontextmenu=e=>e.preventDefault();
 canvas.onpointerdown=e=>{
  if(paused)return;
+ if(horizon){frontier.mouseDown(e);return}
  canvas.setPointerCapture(e.pointerId);drag={id:e.pointerId,x:e.clientX,y:e.clientY};
  if(e.button===0&&e.pointerType!=='touch'){start();held=true;cast('a')}
 };
 canvas.onpointermove=e=>{
  if(!drag||e.pointerId!==drag.id)return;
+ if(horizon){if(!document.pointerLockElement)frontier.cameraInput(e.clientX-drag.x,e.clientY-drag.y);drag.x=e.clientX;drag.y=e.clientY;return}
  yaw-=(e.clientX-drag.x)*.0065;tilt=clamp(tilt+(e.clientY-drag.y)*.004,.14,.96);
  drag.x=e.clientX;drag.y=e.clientY
 };
@@ -2838,12 +3718,12 @@ function step(dt){
  if(dirty||s.time-lastSave>2)save()
 }
 function animate(dt){
- const t=game.t,h=current,bob=sin(t*3)*.018+Math.abs(sin(t*11))*.071*game.run;
+ const t=game.t,h=current,bob=sin(t*3)*.018+Math.abs(sin(horizon?frontier.gait():t*11))*.071*game.run;
  h.root.position.copy(pos);h.torso.position.y=.63+bob;
  h.head.rotation.z=.042*sin(t*2.71);h.tail.rotation.x=-.17-.11*sin(t*3.2)-game.run*.49;
  game.glide+=((game.sprint?1:0)-game.glide)*(1-Math.exp(-dt*18));
  h.torso.rotation.x=game.run*.14+game.glide*.34;
- const swing=sin(t*11)*game.run*.68;
+ const swing=sin(horizon?frontier.gait():t*11)*game.run*.68;
  h.legs[0].rotation.x=swing;h.legs[1].rotation.x=-swing;
  h.arms[0].rotation.z=-.22;h.arms[0].rotation.x=-swing;
  h.arms[1].rotation.z=.29+Math.min(1,game.cast*5);
@@ -2851,7 +3731,7 @@ function animate(dt){
  h.torso.rotation.y=game.cast?sin(game.cast*11)*.8:0;
  for(const wheel of windmills)wheel.rotation.z+=dt*.43;
  if(horizon){frontier.motionPose(dt);frontier.cameraStep(dt);return}
- flame.scale.y=.98+.12*sin(t*11);flame.rotation.y+=dt*1.74;
+ flame.scale.y=.98+.12*sin(horizon?frontier.gait():t*11);flame.rotation.y+=dt*1.74;
  daylight();clock.value=t;
  game.zoom+=((foes.at(-1).hp>0?1:0)-game.zoom)*(1-Math.exp(-dt*4));
  updateCamera(dt)
@@ -2877,11 +3757,12 @@ function updateCamera(dt){
 }
 function ui(){
  const f=foes.at(-1);
- text($('area'),chapter().area);text($('goal'),objective());
+ if(!horizon){text($('area'),chapter().area);text($('goal'),objective());
  text($('dust'),(isNight()?'夜':'昼')+'　✦ '+s.dust+'　·　'+(s.ending?'终章':'第 '+(unlocked()+1)+' 章'));
  text($('bossName'),s.fight?.kind==='raid'?'突袭领队':chapter().boss);
  $('alert').hidden=!s.event;
  if(s.event)text($('alert'),incidents[s.event.id][0]+' · '+Math.ceil(s.event.until-s.time)+'s');
+ }
  if(game.toast<=0)text($('toast'),'');
  $('hint').style.opacity=game.elapsed>6?'0':'1';
  $('mist').style.opacity=game.hit*2.5;
@@ -2892,7 +3773,8 @@ function ui(){
   b.classList.toggle('dead',!h.hp);b.classList.toggle('selected',h===current);
   b.querySelector('i').style.transform='scaleX('+h.hp/100+')';text(b.querySelector('small'),h.hp+' / 100');
  });
- for(const [id,cd,full] of [['dash',game.dash,1.45],['skill',current.e,4.2],['burst',current.q,12]]){
+ for(const [id,cd,full] of [['dash',game.dash,1.45],['skill',horizon&&!s.fight?0:current.e,4.2],['burst',current.q,12]]){
+  if(horizon&&!s.fight&&id==='burst')continue;
   const label=$(id).querySelector('b');
   const next=cd?(Math.ceil(cd*10)/10).toFixed(1):'';
   if(label.textContent!==next){
@@ -2909,7 +3791,9 @@ let last=0;
 function loop(now){
  let dt=Math.min(.07,(now-last)/1000);last=now;
  if(!document.hidden){
+  if(paused&&horizon)frontier.frameShot(now);
   if(!paused){
+   if(horizon&&frontier.indoor()){frontier.roomStep(dt);requestAnimationFrame(loop);return}
    const pause=quiet()?0:Math.min(dt,game.freeze);
    game.freeze=Math.max(0,game.freeze-dt);
    for(let rest=dt-pause;rest>0;rest-=1/60)step(Math.min(rest,1/60));

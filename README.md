@@ -230,13 +230,13 @@ printf '%s\n' "消息" > /var/lib/dchat/.tmp && mv /var/lib/dchat/.tmp /var/lib/
 - **@提及高亮**：消息里出现 `@你的昵称` 时，该气泡的边框与文字变成醒目色；`@all` 则对所有人都算提及。只有被提到的人看到高亮，其他人看到的是普通气泡。`@alicex` 不会误判成 `@alice`，`@alice，看这个`（中文标点紧跟）能正确识别
 - **未读提示**：窗口不在前台时，新消息计入未读数并显示在标题栏（如 `【3】dchat 客户端`）；有人 `@我` 或 `@all` 时额外闪任务栏提醒（普通消息不闪，避免打扰）。切回窗口即自动清零
 
-### 微光岛：无界序章 · Glimmer Isle: Beyond the Horizon
+### 微光岛：世界的回响 · Glimmer Isle: Echoes of the World
 
-打开 `/horizon` 或下载 `/horizon.html`。两篇共用 [单文件游戏](web/tides/index.html)，可在菜单内切换。直接打开源码文件时在地址末尾加 `#horizon`，下载文件保留 Glimmer-Horizon 文件名即可。
+打开 `/horizon` 或下载 `/horizon.html`。沿用《无界序章》入口、存档和 Glimmer-Horizon 文件名。两篇共用 [单文件游戏](web/tides/index.html)，可在菜单中切换。直接打开源码文件时，在地址末尾加 `#horizon`。
 
-先按 J 跟随光灵，找阿棠领取第一段航路。G 跳跃，空中再次按 G 展翼。C 切换辉光、流风、森息，R 释放，F 互动，M 查看地图，B 打开行囊，P 拍照。按住 Shift 奔跑。可在菜单中调整画质、声音和体力消耗。
+点击场景进入自由视角。WASD 移动，空格起跳和滑翔，左 Shift 冲刺，左 Alt 释放指针，Esc 暂停。F 互动，R 切换共鸣，E 释放共鸣，Q 感知附近的遗物。战斗中 E 和 Q 分别为战技和爆发。J 打开日志，M 查看地图，B 打开行囊，C 查看角色，P 拍照。
 
-详见 [首期更新日志、存档和扩展说明](docs/HORIZON.md)。在可加载 Playwright 的环境运行 `node tests/web/horizon.cjs`，可选 `HORIZON_URL` 和 `TIDES_SHOTS`。
+[版本日志和验收说明](docs/ECHOES.md) · [无界序章历史说明](docs/HORIZON.md)
 
 ### 微光岛：潮汐纪事
 
