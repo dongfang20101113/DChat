@@ -2110,7 +2110,8 @@ void ServeConnection(dchat::sock::Handle handle) {
         const auto begin = at + name.size() + 3;
         return Trim(request.substr(begin,request.find("\r\n",begin)-begin));
     };
-    const bool tidal_game = route == "/tides" || route == "/tides.html";
+    const bool beyond_horizon = route == "/horizon" || route == "/horizon.html";
+    const bool tidal_game = beyond_horizon || route == "/tides" || route == "/tides.html";
     if (tidal_game || route == "/glimmer" || route == "/glimmer.html") {
         if (method != "GET" && method != "HEAD") {
             reply("405 Method Not Allowed","text/plain","Method not allowed");
@@ -2139,7 +2140,9 @@ void ServeConnection(dchat::sock::Handle handle) {
             const std::string policy = tidal_game
                 ? "default-src 'none'; script-src " + tides_scripts + "; "
                 : "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; ";
-            const std::string disposition = route == "/tides.html"
+            const std::string disposition = route == "/horizon.html"
+                ? "Content-Disposition: attachment; filename=\"Glimmer-Horizon.html\"\r\n"
+                : route == "/tides.html"
                 ? "Content-Disposition: attachment; filename=\"Glimmer-Tides.html\"\r\n"
                 : route == "/glimmer.html" ? "Content-Disposition: attachment; filename=\"Glimmer-Island.html\"\r\n" : "";
             const std::string head="HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
