@@ -230,6 +230,14 @@ printf '%s\n' "消息" > /var/lib/dchat/.tmp && mv /var/lib/dchat/.tmp /var/lib/
 - **@提及高亮**：消息里出现 `@你的昵称` 时，该气泡的边框与文字变成醒目色；`@all` 则对所有人都算提及。只有被提到的人看到高亮，其他人看到的是普通气泡。`@alicex` 不会误判成 `@alice`，`@alice，看这个`（中文标点紧跟）能正确识别
 - **未读提示**：窗口不在前台时，新消息计入未读数并显示在标题栏（如 `【3】dchat 客户端`）；有人 `@我` 或 `@all` 时额外闪任务栏提醒（普通消息不闪，避免打扰）。切回窗口即自动清零
 
+### 微光岛：无界序章 · Glimmer Isle: Beyond the Horizon
+
+打开 `/horizon` 或下载 `/horizon.html`。两篇共用 [单文件游戏](web/tides/index.html)，可在菜单内切换。直接打开源码文件时在地址末尾加 `#horizon`，下载文件保留 Glimmer-Horizon 文件名即可。
+
+先按 J 跟随光灵，找阿棠领取第一段航路。G 跳跃，空中再次按 G 展翼。C 切换辉光、流风、森息，R 释放，F 互动，M 查看地图，B 打开行囊，P 拍照。按住 Shift 奔跑。可在菜单中调整画质、声音和体力消耗。
+
+详见 [首期更新日志、存档和扩展说明](docs/HORIZON.md)。在可加载 Playwright 的环境运行 `node tests/web/horizon.cjs`，可选 `HORIZON_URL` 和 `TIDES_SHOTS`。
+
 ### 微光岛：潮汐纪事
 
 在小程序广场打开 `/tides`，或从 `/tides.html` 下载独立的 [单文件游戏](web/tides/index.html)。游戏内联 Three.js r149 和 MIT 许可证，模型、场景、粒子和音效均为程序生成。
