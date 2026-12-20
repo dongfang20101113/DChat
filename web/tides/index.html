@@ -1060,7 +1060,7 @@ function pursue(f,dt,dx,dz){
 }
 function follow(f,dt){
  const p=f.root.position,d=dist(pos,p)||.001,dx=(pos.x-p.x)/d,dz=(pos.z-p.z)/d;
- const range=f.boss?2.85+zone*.32:f.slime?1.48:1.96,windup=f.boss?1.13-.095*zone:f.slime?.62:.79;
+ const range=f.boss?2.85+(zone%3)*.32:f.slime?1.48:1.96,windup=f.boss?1.13-.095*(zone%3):f.slime?.62:.79;
  f.timer-=dt;if(f.timer<=0)f.aura='';
  f.cd-=dt;
  for(const k of ['hurt','guard','stun','recover'])f[k]=Math.max(0,f[k]-dt);
@@ -1074,7 +1074,7 @@ function follow(f,dt){
   f.charge.scale.setScalar(.31+.69*progress);f.charge.material.opacity=.32+.34*progress;
   f.tell.material.opacity=.89+.1*cos(f.wind*22);
   if(!f.wind){
-   f.tell.visible=false;f.cd=f.boss?1.85-zone*.21:2.15;f.recover=.38;
+   f.tell.visible=false;f.cd=f.boss?1.85-(zone%3)*.21:2.15;f.recover=.38;
    if(dist(pos,f.tell.position)<range)damage(f.boss?23:f.slime?8:13);
    ripple(f.tell.position,range,'#ff815d');shower(f.tell.position,'#ffab72',9)
   }
@@ -1448,9 +1448,9 @@ function spawnEnemies(rows){
  for(const [i,x,z,hp,max] of rows){
   const f=foes[i];f.root.position.set(x,0,z);constrain(f.root.position,f.boss?.83:.46);
   Object.assign(f,{max,hp,cd:1.1+i*.08,wind:0,stun:0,aura:'',timer:0,hurt:0,recover:0,guard:0,side:i%2?1:-1,lane:1});
-  f.crests.forEach((m,j)=>m.visible=j===zone);
-  f.shell.color.setHex(f.boss?[0xffdeaf,0xff9283,0xbbaaff][zone]:0xffffff);
-  f.shell.emissive.set(0);f.root.visible=true;f.root.scale.setScalar(f.boss?1.42+.12*zone:1);
+  f.crests.forEach((m,j)=>m.visible=j===zone%3);
+  f.shell.color.setHex(f.boss?[0xffdeaf,0xff9283,0xbbaaff][zone%3]:0xffffff);
+  f.shell.emissive.set(0);f.root.visible=true;f.root.scale.setScalar(f.boss?1.42+.12*(zone%3):1);
   f.bar.hidden=f.boss;shower(f.root.position,'#fff9d9',8)
  }
  if(!rows.length)game.delay=.05
@@ -1702,16 +1702,34 @@ const frontier=horizon?(()=>{
  const regions=[
   {name:'微光岛',north:-25,grass:0x83bd63,tree:0x469260,ink:'#ffc26c',fog:0xace3ec,track:'风笺港'},
   {name:'风语原野',north:-76,grass:0xc1c962,tree:0x78953b,ink:'#9ff5ca',fog:0xc8e7ee,track:'风车岭'},
-  {name:'月眠森林',north:-Infinity,grass:0x479585,tree:0x245d68,ink:'#b5c1ff',fog:0x91b4d2,track:'沉月庭'}
+  {name:'月眠森林',north:-Infinity,grass:0x479585,tree:0x245d68,ink:'#b5c1ff',fog:0x91b4d2,track:'沉月庭'},
+  {name:'晞盐海湾',grass:0x81c79b,ink:'#a3ffe4',fog:0x9de3ec,track:'回帆埠'},
+  {name:'赭铃台地',grass:0xd4a34d,ink:'#ffc47d',fog:0xffdebc,track:'落铃驿'},
+  {name:'天镜高原',grass:0x899ed0,ink:'#c4caff',fog:0xb3cdef,track:'极星台'}
  ];
- const region=z=>regions.findIndex(a=>z>a.north);
+ const region=z=>z>=117?5:z>=81?4:z>33?3:regions.findIndex(a=>z>a.north);
  const step01=(a,b,t)=>{const q=clamp((t-a)/(b-a),0,1);return q*q*(3-2*q)};
  const bell=(u,v)=>Math.exp(-u*u-v*v);
  const road=z=>3.8*sin((z+6)*.112)*step01(-6,-27,z);
  const brook=z=>11+5*sin(.16*z);
  const cliff=(x,z)=>step01(0,1,(x-16)*.58)*step01(-34,-42,z)*step01(-70,-59,z);
  // The same continuous field drives tessellation, physics, navigation and the map.
+ function mainland(x,z){
+  const rim=Math.max(Math.abs(x)-36+3*sin(z*.18),47-z+.13*x+2*cos(x*.21),z-153+2*sin(x*.22));
+  const sea=step01(-5,7,rim),rise=step01(68,92,z),high=step01(106,129,z);
+  const ledge=step01(9,19,Math.abs(x)+2*sin(z*.19));
+  const mesa=step01(72,85,z)*step01(119,105,z)*ledge;
+  const saddle=1.6+4*rise+4.7*high+.37*sin(.26*x)*cos(.26*z);
+  let y=saddle+mesa*(4+4*step01(23,26,Math.abs(x))+1.5*sin(.27*z+.32*x));
+  y+=ledge*(1.24*sin(z*.34)+.61*sin(x*.43+z*.19));
+  y+=5.7*bell((x+22)/7,(z-61)/9)+7*bell((x-26)/6,(z-134)/9);
+  y-=4*bell((x-19)/7,(z-64)/7)+13*bell((x+19)/9,(z-132)/10);
+  const court=step01(11,6,Math.hypot(x,z-136));
+  y+=(10.4-y)*court;
+  return (1-sea)*y-2.7*sea
+ }
  function basin(x,z){
+  if(z>33)return mainland(x,z);
   const edge=Math.max(Math.abs(x)-36+2.3*sin(z*.23),z-12+.08*x+1.8*cos(x*.23),-119-z+cos(x*.25));
   const field=step01(-7,-37,z),grove=step01(-69,-87,z);
   const sea=step01(-5,7,edge);
@@ -1734,7 +1752,11 @@ const frontier=horizon?(()=>{
   ['home',-7,3,1],['home',-10,-4,0],['shop',7,-3,2],['hall',-7,-11,2],['home',12,4,1],
   ['home',15,-10,0],['tower',-15,10,1],['mill',-13,-36,1],['mill',13,-46,0],['mill',-18,-60,2],
   ['home',-23,-53,0],['home',-28,-57,2],['home',21,-97,2],['home',26,-91,0],
-  ['home',-28,6,0],['home',-32,1,1],['arch',0,-19,1],['arch',6,-71,0],['ancient',-8,-107,2]
+  ['home',-28,6,0],['home',-32,1,1],['arch',0,-19,1],['arch',6,-71,0],['ancient',-8,-107,2],
+  ['home',-8,56,0],['home',-15,53,2],['home',8,57,0],['tower',-22,61,0],
+  ['home',-9,65,1],['home',11,71,2],['mill',24,74,1],
+  ['home',-9,91,1],['home',10,95,1],['home',17,89,0],['mill',-22,98,2],
+  ['home',-11,105,1],['home',-18,108,1],['arch',0,114,0],['home',9,124,2],['home',15,120,0]
  ];
  // Keep the full width of the foundation on the same footing, with a soft apron.
  const pads=facilities.filter(f=>['shop','home','hall','mill','tower'].includes(f[0])).map(([,x,z])=>({x,z,y:basin(x,z)}));
@@ -1746,7 +1768,7 @@ const frontier=horizon?(()=>{
   }
   return original
  }
- const caves=[[-24,-15],[26,-5],[-25,-44],[25,-58],[-19,-86],[20,-108],[-26,-110],[25,-78]];
+ const caves=[[-24,-15],[26,-5],[-25,-44],[25,-58],[-19,-86],[20,-108],[-26,-110],[25,-78],[-24,70],[24,101],[22,128]];
  const points=[],byId=new Map();
  function site(id,kind,name,x,z,extra={}){
   const a={id,kind,name,x,z,zone:region(z),y:height(x,z),...extra};points.push(a);byId.set(id,a);return a
@@ -1754,13 +1776,14 @@ const frontier=horizon?(()=>{
  const anchors=[
   ['风笺港',-3,4],['旧灯塔',-12,10],['云鸥台',-21,-8],['螺纹门',0,-22],
   ['风车岭',-9,-35],['白羽崖',19,-49],['谷仓',-22,-57],['风眼',2,-70],
-  ['青苔渡',-2,-80],['溪东村',21,-92],['月影潭',-15,-97],['沉月庭',0,-114]
+  ['青苔渡',-2,-80],['溪东村',21,-92],['月影潭',-15,-97],['沉月庭',0,-114],
+  ['回帆埠',-3,50],['潮汐盐湖',16,57],['落铃驿',-4,93],['风蚀岗',-23,108],['星垂径',3,121],['极星台',-6,143]
  ];
  anchors.forEach(([n,x,z],i)=>site('b'+i,'beacon',n,x,z));
  const actions=[
   ['letter','folk','领航员 · 阿棠',1.7,1],['lamp','seal','失色日晷',0,-11],['draft','seal','逆风之眼',0,-39],
   ['leaf','seal','眠枝古道',0,-84],['heart','seal','织光石环',0,-107],['end','seal','归航星盘',0,-111],
-  ['shop','market','港湾杂货铺',5.3,.08],['bench','camp','星火营地',-3,-3],['gust','vent','升空花',-3,-57]
+  ['shop','market','港湾杂货铺',5.3,.08],['bench','camp','星火营地',-3,-3],['gust','vent','升空花',-3,-57],['bivouac','camp','落铃营火',5,98]
  ];
  actions.forEach(row=>site(...row));
  const journey=[
@@ -1775,23 +1798,24 @@ const frontier=horizon?(()=>{
  const trials=[
   [11,7,'01'],[-16,-2,'20'],[-30,-12,'0'],[25,-15,'12'],[17,4,'02'],[-12,-20,'10'],
   [-9,-43,'1'],[20,-52,'10'],[-26,-61,'21'],[2,-63,'01'],[26,-37,'12'],[-23,-32,'11'],
-  [-12,-81,'20'],[-24,-99,'02'],[20,-87,'120'],[23,-114,'201'],[-4,-102,'210'],[-9,-116,'012'],[-1,-92,'0'],[-17,-112,'2']
+  [-12,-81,'20'],[-24,-99,'02'],[20,-87,'120'],[23,-114,'201'],[-4,-102,'210'],[-9,-116,'012'],[-1,-92,'0'],[-17,-112,'2'],[-18,66,'12'],[23,56,'02'],[-23,87,'10'],[18,111,'201'],[12,141,'21'],[-21,118,'120']
  ];
- trials.forEach(([x,z,seq],i)=>site('r'+i,'seal',['曙光棱镜','织风石','眠叶碑'][i%3],x,z,{seq,dark:i>=12&&i%2===0,high:i===7}));
+ trials.forEach(([x,z,seq],i)=>site('r'+i,'seal',['曙光棱镜','织风石','眠叶碑'][i%3],x,z,{seq,dark:i>=12&&i<20&&i%2===0,high:i===7}));
  ['0','1','2','012'].forEach((seq,i)=>byId.get(journey[i+1][0]).seq=seq);
- caves.forEach(([x,z],i)=>site('c'+i,'cave',['回音窟','琉璃洞','落羽窟','石帆洞','苔井','沉星洞','鹿角窟','银杏洞'][i],x,z-2));
- const views=[[-19,-9],[29,3],[-13,12],[18,-46],[-17,-57],[4,-56],[4,-74],[-19,-96],[6,-110],[19,-102]];
- views.forEach(([x,z],i)=>site('v'+i,'view',['百帆远眺','螺旋海岸','曜石灯塔','白羽高地','双生风轮','折风峡','落日拱门','雾上之森','月冠古树','镜中天'][i],x,z));
+ caves.forEach(([x,z],i)=>site('c'+i,'cave',['回音窟','琉璃洞','落羽窟','石帆洞','苔井','沉星洞','鹿角窟','银杏洞','盐晶窟','赭石洞','星屑洞'][i],x,z-2));
+ const views=[[-19,-9],[29,3],[-13,12],[18,-46],[-17,-57],[4,-56],[4,-74],[-19,-96],[6,-110],[19,-102],[-19,60],[24,87],[-11,136]];
+ views.forEach(([x,z],i)=>site('v'+i,'view',['百帆远眺','螺旋海岸','曜石灯塔','白羽高地','双生风轮','折风峡','落日拱门','雾上之森','月冠古树','镜中天','归帆万里','千层晚照','倒悬月湖'][i],x,z));
  const commissions=[
   ['邮差','找回灯塔的影子','v2'],['陶工','循海岸寻找釉色','v1'],['观星人','记录第一束光','r0'],['小渔','寻回洞中的漂流瓶','c0'],['画师','登云鸥台写生','v0'],
   ['驯风师','开启升空花','gust'],['守望人','飞抵白羽高地','v3'],['谷仓主','寻找风轮的旧齿轮','c2'],['笛匠','聆听折风峡','v5'],['旅人','激活双风石','r11'],
-  ['巡林人','寻访苔井','c4'],['小照','记录古树的年轮','v8'],['守夜人','夜读曙光棱镜','r12'],['渡工','点亮溪东村','b9'],['鹿使','拜访鹿角窟','c6']
+  ['巡林人','寻访苔井','c4'],['小照','记录古树的年轮','v8'],['守夜人','夜读曙光棱镜','r12'],['渡工','点亮溪东村','b9'],['鹿使','拜访鹿角窟','c6'],
+  ['盐工','到盐晶窟取一片旧船的盐霜','c8'],['铜铃匠','登上千层崖描下晚霞','v11'],['织星人','在月湖边记录倒悬的星图','v12']
  ];
- [[-4,0],[9,0],[9,6],[-25,4],[-6,-6.4],[-8,-33],[5,-44],[-24,-50],[-5,-52],[4,-68],[-4,-87],[0,-97],[16,-94],[23,-94],[-18,-108]].forEach(([x,z],i)=>site('q'+i,'folk',commissions[i][0],x,z,{task:i}));
- const stashes=[[-23,1],[-7,9],[18,-5],[23,-10],[-16,-16],[6,-17],[-8,-25],[24,-27],[-16,-29],[7,-34],[-5,-38],[22,-42],[-29,-48],[2,-50],[28,-54],[-11,-61],[-19,-65],[15,-67],[27,-72],[-27,-74],[15,-80],[-6,-85],[27,-88],[-27,-92],[18,-97],[3,-99],[-23,-102],[24,-104],[1,-117],[-8,-111],[-31,-4],[-22,-23]];
+ [[-4,0],[9,0],[9,6],[-25,4],[-6,-6.4],[-8,-33],[5,-44],[-24,-50],[-5,-52],[4,-68],[-4,-87],[0,-97],[16,-94],[23,-94],[-18,-108],[-11,58],[10,99],[7,127]].forEach(([x,z],i)=>site('q'+i,'folk',commissions[i][0],x,z,{task:i}));
+ const stashes=[[-23,1],[-7,9],[18,-5],[23,-10],[-16,-16],[6,-17],[-8,-25],[24,-27],[-16,-29],[7,-34],[-5,-38],[22,-42],[-29,-48],[2,-50],[28,-54],[-11,-61],[-19,-65],[15,-67],[27,-72],[-27,-74],[15,-80],[-6,-85],[27,-88],[-27,-92],[18,-97],[3,-99],[-23,-102],[24,-104],[1,-117],[-8,-111],[-31,-4],[-22,-23],[-16,56],[26,68],[9,77],[-26,92],[14,85],[-15,102],[28,110],[16,125],[-12,122],[-23,144],[24,141],[6,150]];
  stashes.forEach(([x,z],i)=>site('x'+i,'chest','微光宝匣',x,z));
  // Local encounters are triggered by proximity and have active-play deadlines.
- const hunts=[['失散的邮袋',-16,1],['谷口伏击',-10,-54],['沉月守夜',-12,-100]];
+ const hunts=[['失散的邮袋',-16,1],['谷口伏击',-10,-54],['沉月守夜',-12,-100],['盐湖来客',16,70],['驿路残响',-14,87],['坠星之夜',-9,124]];
  hunts.forEach(([title,x,z],i)=>site('e'+i,'hunt',title,x,z));
  const weather=['晴朗','多云','降雨','薄雾'];
  const climate={rain:0,cloud:0,mist:0};
@@ -1807,7 +1831,7 @@ const frontier=horizon?(()=>{
   for(const key of [saved,saved+'.backup'])try{
    const a=JSON.parse(localStorage.getItem(key));
    if(a?.version===1&&Number.isInteger(a.unit)&&a.unit>=0&&a.unit<a.party&&
-    Math.abs(a.x)<=47&&a.z>=-130&&a.z<=25&&a.zoom>=3&&a.zoom<=13&&a.hp instanceof Array&&
+    Math.abs(a.x)<=47&&a.z>=-130&&a.z<=161&&a.zoom>=3&&a.zoom<=13&&a.hp instanceof Array&&
     (!a.pin||[a.pin.x,a.pin.z].every(Number.isFinite))&&[.55,1].includes(a.effort)&&
     [a.x,a.z,a.time,a.yaw,a.dust,a.stars,a.zoom].every(Number.isFinite)&&
     [a.done,a.accepted,a.seen].every(o=>o&&typeof o==='object')&&Number.isInteger(a.step)&&a.step>=0&&a.step<=6&&
@@ -1958,6 +1982,7 @@ const frontier=horizon?(()=>{
    }
   }
   dressLandscape(c,k,inside,X,Z);
+  if(Z>=32)dressShore(c,k,inside);
   if(inside(0,0)){
    for(let d of [-1,1]){
     for(let a=0;a<3;a++){
@@ -1974,16 +1999,18 @@ const frontier=horizon?(()=>{
    }
   }
   if(k.pos.length)k.bake(c.root,wallMat);
-  const forest=Z< -68,stand=new Craft();
+  const forest=Z< -68||Z>=112,stand=new Craft();
   for(let n=0;n<(forest?41:14);n++){
    const x=X+seeded(i,j,n+10)*16,z=Z+seeded(j+2,i,n+65)*16,y=height(x,z),v=seeded(x,z);
+   if(z>118&&Math.hypot(x,z-136)<11.7)continue;
+   if(z>33&&Math.abs(x)<5.5&&[60,81,109,147].some(v=>Math.abs(v-z)<2))continue;
    if((x< -6&&x> -21&&z> -12&&z<6)||y<.72||pathGap(x,z)<1.37||Math.abs(x)<1.45||points.some(p=>dist({x,z},p)<2.35)||facilities.some(f=>Math.hypot(x-f[1],z-f[2])<3.7)||caves.some(([a,b])=>Math.hypot(a-x,b-z)<4.8))continue;
    const h=(forest?4:2.4)+v*3;
    if(n%4&&(!forest&&n>4||v<.26)){
     k.ball(forest?0x557377:0x939586,x,y-.15,z,.42+v,.31+v*.28,.57,0,v);
     k.ball(forest?0x659a6b:0xb0b274,x+.08,y+.14,z,.42,.16,.45,0,v);continue
    }
-   const col=forest?[0x368584,0x45669a,0x33736e]:z>-23&&v>.61?[0xf696ab,0xffbdba,0xe87393]:[0x528b51,0x86b65d,0xa4cc66];
+   const col=z>=117?[0x5475af,0x8ebaf2,0xc9eeff]:z>=81?[0xb6502d,0xe47936,0xffbd4a]:z>33?[0x298880,0x4fb594,0xb9de89]:forest?[0x368584,0x45669a,0x33736e]:z>-23&&v>.61?[0xf696ab,0xffbdba,0xe87393]:[0x528b51,0x86b65d,0xa4cc66];
    const wide=forest?.25+v*.29:.23+v*.14;
    k.tube(forest?0x55434a:bark,x,y+h*.36,z,wide,h,.12,7,.045*sin(n));c.solids.push({x,z,r:.29,top:y+h});
    canopy(k,x,y,z,h,v,forest,col);
@@ -1993,7 +2020,7 @@ const frontier=horizon?(()=>{
   }
   for(let n=0;n<46;n++){
    const x=X+16*seeded(i,n,j+51),z=Z+16*seeded(j,n,i+14),y=height(x,z);
-   if(y<.83||caves.some(([u,v])=>Math.abs(x-u)<2.1&&Math.abs(z-v)<3.7)||pathGap(x,z)<.54||facilities.some(f=>Math.abs(f[1]-x)<2.45&&Math.abs(f[2]-z)<2.16))continue;
+   if(Math.hypot(x,z-136)<7||y<.83||caves.some(([u,v])=>Math.abs(x-u)<2.1&&Math.abs(z-v)<3.7)||pathGap(x,z)<.54||facilities.some(f=>Math.abs(f[1]-x)<2.45&&Math.abs(f[2]-z)<2.16))continue;
    wildflowers(k,x,y,z,forest,n)
   }
   if(k.pos.length)c.nearTrees=k.bake(c.root,treeMat);
@@ -2016,12 +2043,12 @@ const frontier=horizon?(()=>{
   let count=0;
   for(let t=0;t<n;t++){
    const x=c.i*16+16*seeded(t,c.j,c.i),z=c.j*16+16*seeded(t,c.i,c.j+7),y=height(x,z);
-   if(y<.74||caves.some(([u,v])=>Math.abs(x-u)<2.1&&Math.abs(z-v)<3.7)||pathGap(x,z)<.66||Math.abs(height(x+.3,z)-y)>.32||facilities.some(f=>Math.abs(f[1]-x)<2.32&&Math.abs(f[2]-z)<2.06))continue;
+   if(Math.hypot(x,z-136)<7||y<.74||caves.some(([u,v])=>Math.abs(x-u)<2.1&&Math.abs(z-v)<3.7)||pathGap(x,z)<.66||Math.abs(height(x+.3,z)-y)>.32||facilities.some(f=>Math.abs(f[1]-x)<2.32&&Math.abs(f[2]-z)<2.06))continue;
    const size=(.55+.48*sin(x*1.1+z*.35)**2)*(.51+seeded(t,33)*(z< -24?1.42:.7));
    m.makeRotationY(t*2.3).scale(vec(size,size,size)).setPosition(x,y-.018,z);
    mesh.setMatrixAt(count,m);mesh.setColorAt(count++,color.setHex(t%14?regions[region(z)].grass:z< -76?0x80fffa:0xffeb85))
   }
-  mesh.count=count;mesh.boundingSphere=new T.Sphere(vec(c.i*16+8,6,c.j*16+8),17);mesh.frustumCulled=true;c.root.add(mesh);c.detail=mesh
+  mesh.count=count;mesh.receiveShadow=true;mesh.boundingSphere=new T.Sphere(vec(c.i*16+8,6,c.j*16+8),17);mesh.frustumCulled=true;c.root.add(mesh);c.detail=mesh
  }
  const keyOf=(i,j)=>i+','+j;
  function unload(key,c){
@@ -2058,7 +2085,9 @@ const frontier=horizon?(()=>{
   [-15,10,1,6],[-4,6,-4,14],[-8,4,0,2],[-10,-2,9,0],[12,6,0,3],
   [-7,-9,0,-8],[0,-9,15,-8],[-10,-2,-16,-8],[-15,9,-28,5],
   [-1,-34,-13,-34],[0,-48,13,-44],[0,-51,-23,-51],[-23,-51,-28,-55],
-  [-3,-94,25,-94],[23,-94,26,-89],[-3,-99,-11,-108],[-13,-96,-6,-101]
+  [-3,-94,25,-94],[23,-94,26,-89],[-3,-99,-11,-108],[-13,-96,-6,-101],
+  [-16,56,0,54],[0,54,16,57],[-22,63,0,68],[0,68,25,74],[-10,94,18,92],
+  [-23,100,0,99],[0,99,22,104],[-23,109,0,108],[0,121,16,123],[0,134,-11,136]
  ].map(([a,b,x,z])=>({a,b,u:x-a,v:z-b,len:(x-a)**2+(z-b)**2,lo:Math.min(b,z)-3,hi:Math.max(b,z)+3}));
  function pathGap(x,z){
   let gap=Math.min(Math.abs(x-road(z))-1.28,Math.hypot(x,z)-4.42);
@@ -2074,9 +2103,9 @@ const frontier=horizon?(()=>{
  function paintSurface(m,ground){
   m.customProgramCacheKey=()=>ground?'echo-floor':'echo-wall';
   m.onBeforeCompile=shader=>{
-   shader.uniforms.weatherWet=wetness;shader.uniforms.echoTime=clock;
+   shader.uniforms.evening=night;shader.uniforms.weatherWet=wetness;shader.uniforms.echoTime=clock;
    shader.vertexShader='varying vec3 loc;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n loc=position;');
-   shader.fragmentShader=`varying vec3 loc;uniform float weatherWet,echoTime;
+   shader.fragmentShader=`varying vec3 loc;uniform float weatherWet,echoTime,evening;
     float hashCell(vec2 p){vec3 a=fract(p.xyx*vec3(.1031,.103,.0973));a+=dot(a,a.yzx+33.33);return fract((a.x+a.y)*a.z);}
     float grain(vec2 p){
      vec2 a=floor(p),w=smoothstep(vec2(0.),vec2(1.),fract(p));
@@ -2086,6 +2115,8 @@ const frontier=horizon?(()=>{
     vec2 pt=loc.xz;
     float fade=1.-smoothstep(12.,36.,length(cameraPosition-loc));
     ${ground?`
+     float scud=grain(pt*.075+echoTime*vec2(.032,.018));
+     diffuseColor.rgb*=.79+.21*smoothstep(.29,.58,scud);
      float field=grain(pt*.37)*.68+grain(pt*1.7)*.32;
      float rough=grain(pt*18.);
      float shadow=grain(pt*.68+vec2(.15*sin(echoTime*.6+pt.y),0.));
@@ -2094,7 +2125,9 @@ const frontier=horizon?(()=>{
      float sand=1.-smoothstep(.03,.81,loc.y);
      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.89,.65,.36)*(.68+.28*rough),sand);
      diffuseColor.rgb*=mix(1.,.58,1.-smoothstep(.01,.31,loc.y));
-     float paving=vEcho.x;
+     vec2 court=pt-vec2(0.,136.);
+     float radiusCourt=length(court);
+     float paving=max(vEcho.x,1.-smoothstep(6.,6.7,radiusCourt));
      if(paving>0.){
       vec2 q=vec2(pt.x*1.26,pt.y*2.1)+vec2(0.,.02*sin(pt.x*3.));
       q.x+=mod(floor(q.y),2.)*.5;
@@ -2110,6 +2143,17 @@ const frontier=horizon?(()=>{
        if(radius<star||border<.068||abs(radius-1.66)<.047)stone=vec3(.16,.33,.36);
        if(abs(radius-star)<.04||abs(radius-.37)<.09)stone=vec3(.96,.62,.19);
       }
+      if(radiusCourt<6.54){
+       float phi=atan(court.x,court.y);
+       float radial=abs(fract(phi*5.729578+.5)-.5);
+       float seam=abs(fract(radiusCourt*1.18)-.5);
+       stone=mix(vec3(.092,.135,.27),vec3(.155,.29,.48),.5+.45*cos(12.*phi));
+       stone*=.74+.24*smoothstep(.0,.04,min(radial,seam));
+       float star=1.1+3.6*pow(abs(cos(4.*phi)),6.);
+       float line=min(abs(radiusCourt-star),min(abs(radiusCourt-4.95),abs(radiusCourt-5.8)));
+       if(line<.057||(radial<.046&&radiusCourt>5.15&&radiusCourt<5.65))stone=vec3(.94,.65,.26);
+       if(abs(radiusCourt-2.36)<.034||abs(radiusCourt-6.)<.064)stone=vec3(.3,.91,1.);
+      }
       diffuseColor.rgb=mix(diffuseColor.rgb,stone,smoothstep(.05,.93,paving+.23*(field-.5)));
      }
      diffuseColor.rgb*=1.-.23*weatherWet;
@@ -2118,8 +2162,23 @@ const frontier=horizon?(()=>{
      float grainY=grain(face*vec2(2.2,30.)+grain(face*1.42)*.7);
      diffuseColor.rgb*=.92+fade*(grainY-.4)*.21;
     `}`);
+   // Lighting contributions use the baked lamp field and the window glass palette.
+   shader.fragmentShader=shader.fragmentShader.replace('#include <output_fragment>',(ground?`
+    vec2 q=loc.xz-vec2(0.,136.);
+    float r=length(q);
+    float wave=1.-smoothstep(.025,.14,abs(r-2.36));
+    outgoingLight+=evening*vec3(.115,.47,.72)*(wave+.13*exp(-.19*r))*step(129.,loc.z);
+    float pool=vEcho.y*(.93+.07*sin(echoTime*4.+loc.x));
+    outgoingLight+=evening*pool*vec3(1.,.45,.128)*(.27+.55*diffuseColor.rgb);
+    float puddle=weatherWet*pow(1.-clamp(normalize(cameraPosition-loc).y,0.,1.),4.);
+    outgoingLight+=puddle*vec3(.091,.14,.21);
+   `:`
+    float glass=min(distance(vColor.rgb,vec3(1.,.565,.147)),distance(vColor.rgb,vec3(1.,.509,.153)));
+    float lamp=1.-smoothstep(.008,.033,min(glass,distance(vColor.rgb,vec3(1.,.591,.105))));
+    outgoingLight+=lamp*evening*vec3(1.4,.59,.133)*(.96+.04*sin(echoTime*3.+loc.x));
+   `)+ '\n#include <output_fragment>');
    if(ground){
-    shader.vertexShader='attribute float pavement; varying vec2 vEcho;\n'+shader.vertexShader.replace('loc=position;','loc=position; vEcho=vec2(pavement,0.);');
+    shader.vertexShader='attribute float pavement,warmth; varying vec2 vEcho;\n'+shader.vertexShader.replace('loc=position;','loc=position; vEcho=vec2(pavement,warmth);');
     shader.fragmentShader='varying vec2 vEcho;\n'+shader.fragmentShader
    }
   }
@@ -2138,24 +2197,32 @@ const frontier=horizon?(()=>{
    if(length(ray)<3.36||(t>0.&&t<.84&&length(ray-span*t)<2.12))discard;`)
  };
  treeMat.customProgramCacheKey=()=>'echo-canopy';
+ const lanterns=facilities.filter(([kind])=>['shop','home','hall'].includes(kind)).flatMap(([,x,z])=>[[x,z+2.45],[x,z-2.45]]);
+ for(const d of [-1,1])for(let i=0;i<3;i++)lanterns.push([3.45*d,2.6-5*i]);
+ for(const z of [60,81,109,147])lanterns.push([0,z]);
  function pave(c,k,X,Z){
-  const colors=[],mask=[],samples=[];
+  const nearby=lanterns.filter(([x,z])=>Math.abs(x-X-8)<14&&Math.abs(z-Z-8)<14);
+  const pools=[],mask=[],samples=[];
   for(let a=0;a<=16;a++)for(let b=0;b<=16;b++){
    const x=X+a,z=Z+b,y=height(x,z),w=pathGap(x,z),p=1-step01(-.38,.92,w+.22*sin(2*x+z));
    const tint=new T.Color(regions[0].grass).lerp(new T.Color(regions[1].grass),step01(-16,-32,z)).lerp(new T.Color(regions[2].grass),step01(-68,-87,z));
+   if(z>33)tint.setHex(regions[3].grass).lerp(new T.Color(regions[4].grass),step01(72,89,z)).lerp(new T.Color(regions[5].grass),step01(109,124,z));
    tint.lerp(new T.Color(z< -75?0x9fa486:0xdec288),p);
    const slope=Math.max(Math.abs(height(x+.48,z)-y),Math.abs(height(x,z+.48)-y));
    tint.lerp(new T.Color(0x887b76),step01(.34,.87,slope));
    tint.multiplyScalar(.91+.12*seeded(x,z)+.11*sin(x*.89+z));
-   samples.push({x,y,z,tint,mask:p*step01(-18,-10,z)*step01(.5,1.05,y)})
+   let glow=0;
+   for(const [u,v] of nearby)glow+=Math.max(0,1-((x-u)**2+(z-v)**2)*.064)**3;
+   samples.push({x,y,z,tint,glow,mask:p*(z>33?Math.max(step01(70,57,z),step01(129,134,z)):step01(-18,-10,z))*step01(.5,1.05,y)})
   }
   for(let a=0;a<16;a++)for(let b=0;b<16;b++){
    const i=a*17+b;
    for(const j of [i,i+1,i+17,i+1,i+18,i+17]){
-    const {x,y,z,tint,mask:m}=samples[j];k.pos.push(x,y,z);k.col.push(tint.r,tint.g,tint.b);mask.push(m)
+    const {x,y,z,tint,mask:m}=samples[j];k.pos.push(x,y,z);k.col.push(tint.r,tint.g,tint.b);mask.push(m);pools.push(samples[j].glow)
    }
   }
   const mesh=k.bake(c.root,fieldMat,false);
+  mesh.geometry.setAttribute('warmth',new T.Float32BufferAttribute(pools,1));
   mesh.geometry.setAttribute('pavement',new T.Float32BufferAttribute(mask,1))
  }
  function crate(k,x,y,z,w){
@@ -2327,19 +2394,73 @@ const frontier=horizon?(()=>{
 
 
  let sky,water,moon,orb,skyColor;
- const seaColor={value:0},sunDir={value:vec()};
+ const seaColor={value:0},sunDir={value:vec()},golden={value:0};
+ const amberFog=new T.Color(0xffaf86),skyFill=new T.Color(0x617bec),violet=new T.Color(0x372d69);
+ const atmosphere={dusk:night,clouds:seaColor,solar:sunDir,amber:golden};
+ // One transparent batch for lamp halos. Depth testing keeps light behind walls.
+ function nightLights(){
+  const dots=[];
+  for(const d of [-1,1])for(let i=0;i<3;i++){
+   const x=d*3.45,z=2.6-i*5;dots.push(x,height(x,z)+2.66,z)
+  }
+  for(const [z,h] of [[60,6.1],[81,6.6],[109,7.1]]){
+   for(let i=-4;i<=4;i++)dots.push(i*.68,height(0,z)+h-1.37+.046*i*i,z)
+  }
+  dots.push(0,height(0,147)+5.3,147);
+  for(const [kind,x,z] of facilities){
+   if(!['home','shop','hall'].includes(kind)||x===-28&&z===-57)continue;
+   for(const a of [-1,1])for(const d of [-1,1])dots.push(x+a*1.24,height(x,z)+1.64,z+d*1.95)
+  }
+  const g=new T.BufferGeometry();
+  g.setAttribute('position',new T.Float32BufferAttribute(dots,3));
+  const size={value:1};
+  const glow=new T.Points(g,new T.ShaderMaterial({
+   transparent:true,depthWrite:false,blending:T.AdditiveBlending,uniforms:{dusk:night,size},
+   vertexShader:`uniform float size;varying float fade;
+    void main(){
+     vec4 p=modelViewMatrix*vec4(position,1.);
+     float dist=-p.z;
+     fade=smoothstep(1.2,3.,dist)*(1.-smoothstep(13.,32.,dist));
+     p.z+=.31;gl_Position=projectionMatrix*p;
+     gl_PointSize=clamp(size/max(1.,dist),1.,196.);
+    }`,
+   fragmentShader:`uniform float dusk;varying float fade;
+    void main(){
+     float h=max(0.,1.-2.*length(gl_PointCoord-.5));
+     gl_FragColor=vec4(1.,.52,.16,dusk*fade*h*h*h*.52);
+    }`
+  }));
+  glow.onBeforeRender=()=>{size.value=canvas.height*2.66};
+  scene.add(glow)
+ }
  function heavens(){
+  nightLights();
   skyColor={value:vec(.22,.67,.96)};
   sky=new T.Mesh(shape('dome',()=>new T.SphereGeometry(96,32,22)),new T.ShaderMaterial({
-   side:T.BackSide,depthWrite:false,uniforms:{dusk:night,blue:skyColor,clouds:seaColor},
+   side:T.BackSide,depthWrite:false,uniforms:{...atmosphere,blue:skyColor,time:clock},
    vertexShader:'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-   fragmentShader:`varying vec3 d;uniform float dusk,clouds;uniform vec3 blue;
+   fragmentShader:`varying vec3 d;uniform float dusk,clouds,amber,time;uniform vec3 blue,solar;
     void main(){
      vec3 u=normalize(d);float a=smoothstep(-.13,.49,u.y);
      vec3 day=mix(vec3(1.,.955,.827),blue,a);day=mix(day,vec3(.64,.73,.8),clouds*.71);
      vec2 g=vec2(atan(u.z,u.x),u.y)*129.;
      float star=step(.972,fract(sin(dot(floor(g),vec2(32.,18.23)))*539.2))*(1.-smoothstep(.02,.17,length(fract(g)-.5)));
-     gl_FragColor=vec4(mix(day,mix(vec3(.32,.38,.64),vec3(.05,.076,.235),a)+star,dusk),1.);
+     float lit=max(0.,dot(u,solar)),lunar=max(0.,-dot(u,solar));
+     vec3 sunrise=mix(vec3(1.,.54,.38),vec3(.24,.26,.61),smoothstep(.01,.65,u.y));
+     day=mix(day,sunrise,amber*.84);
+     vec3 c=mix(day,mix(vec3(.27,.31,.56),vec3(.028,.051,.182),a)+star*(1.-clouds),dusk);
+     c+=(1.-clouds*.78)*((vec3(1.,.63,.30)*pow(lit,9.)*.44+vec3(1.,.93,.65)*pow(lit,131.)*.68)*(1.-dusk)
+       +vec3(.47,.76,1.)*(.34*pow(lunar,14.)+.41*pow(lunar,180.))*dusk);
+     // A drifting curtain of light over the high plateau, subdued in rain.
+     if(cameraPosition.z>108.&&dusk>.02){
+      float drift=u.x*5.+u.z*3.+time*.12;
+      float veil=u.y-.28-.08*sin(drift)-.036*sin(drift*2.7+time*.23);
+      float silk=.71+.17*sin(63.*drift)+.12*sin(38.*drift+time*.5);
+      float arc=smoothstep(-.04,.014,veil)*(1.-smoothstep(.0,.32,veil));
+      c+=mix(vec3(.027,.67,.57),vec3(.41,.26,.81),smoothstep(.0,.15,veil))*silk*arc
+        *dusk*smoothstep(108.,131.,cameraPosition.z)*(1.-clouds*.83);
+     }
+     gl_FragColor=vec4(c,1.);
     }`
   }));scene.add(sky);
   const k=new Craft();
@@ -2363,19 +2484,30 @@ const frontier=horizon?(()=>{
   }
   open.peaks=k.bake(scene,mat,false);
   water=new T.Mesh(shape('wideSea',()=>new T.PlaneGeometry(380,480)),new T.ShaderMaterial({
-   uniforms:{time:clock,dusk:night,clouds:seaColor},vertexShader:'varying vec3 world;void main(){world=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);}',
-   fragmentShader:`varying vec3 world;uniform float time,dusk,clouds;
+   uniforms:{...atmosphere,time:clock},vertexShader:'varying vec3 world;void main(){world=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);}',
+   fragmentShader:`varying vec3 world;uniform float time,dusk,clouds,amber;uniform vec3 solar;
    void main(){
     vec2 p=world.xz;float w=sin(p.y*4.+sin(p.x*1.63+time)+time)+sin(p.x*1.13+p.y*5.-time);
     float d=length(cameraPosition-world);
     float bank=max(abs(p.x)-36.+2.3*sin(p.y*.23),max(p.y-12.+.08*p.x+1.8*cos(p.x*.23),-119.-p.y+cos(p.x*.25)));
-    vec3 c=mix(vec3(.21,.89,.8),vec3(.05,.47,.75),smoothstep(-.2,10.,bank+.34*w));
-    float fresnel=pow(1.-abs(normalize(cameraPosition-world).y),5.);
-    c=mix(c,vec3(.7,.87,.96),fresnel*.57);
-    c+=smoothstep(2.36,2.94,w+sin(p.y*14.+w+time))*.66;
-    c+=.37*(1.-smoothstep(.04,.25,abs(bank-.27+.21*w)));
-    c=mix(c,vec3(.77,.87,.92),smoothstep(17.,78.,d));
-    gl_FragColor=vec4(c*mix(vec3(1.),vec3(.19,.31,.55),dusk)*(1.-.18*clouds),1.);
+    if(p.y>33.){
+     bank=max(abs(p.x)-36.+3.*sin(p.y*.18),max(47.-p.y+.13*p.x+2.*cos(p.x*.21),p.y-153.+2.*sin(p.x*.22)));
+     bank=max(bank,max(5.4-length(p-vec2(19.,64.)),5.-length(p-vec2(-19.,132.))));
+    }
+    vec3 eye=normalize(cameraPosition-world);
+    float ripple=sin(p.y*14.+w+time+1.7*sin(p.x*3.+p.y*.52+time*.65));
+    vec3 n=normalize(vec3(.043*w+.031*ripple,1.,.049*sin(p.x*2.7+w-time)+.022*ripple));
+    vec3 ray=reflect(-eye,n);
+    float sun=max(dot(ray,solar),0.),moon=max(-dot(ray,solar),0.);
+    float gleam=mix(pow(sun,75.)*.36+pow(sun,760.),pow(moon,88.)*.42+pow(moon,810.),dusk);
+    vec3 c=mix(vec3(.16,.84,.77),vec3(.03,.39,.67),smoothstep(-1.,8.,bank+.34*w));
+    vec3 sky=mix(vec3(.68,.87,.99),vec3(1.,.51,.32),amber);
+    c=mix(c,sky,.82*pow(1.-max(dot(n,eye),0.),3.));
+    c+=smoothstep(2.39,2.96,w+ripple)*(.24+.15*sin(.73*p.x+w+time))*(1.-smoothstep(12.,44.,d));
+    c+=.51*(1.-smoothstep(.04,.32,abs(bank+.17+.19*w-.28*sin(time*1.8))));
+    c=mix(c,sky,smoothstep(19.,82.,d))*mix(vec3(1.),vec3(.15,.29,.54),dusk);
+    c+=mix(vec3(1.,.84,.53),vec3(.52,.8,1.),dusk)*gleam*(1.-clouds*.8);
+    gl_FragColor=vec4(c*(1.-.14*clouds),1.);
    }`
   }));water.rotation.x=-pi/2;scene.add(water,sun.target)
  }
@@ -2391,12 +2523,20 @@ const frontier=horizon?(()=>{
   open.clouds.rotation.y=t*.003;
   orb.position.copy(pos).addScaledVector(sunDir.value.set(cos(angle),sin(angle),-.52).normalize(),76);
   moon.position.copy(pos).addScaledVector(sunDir.value,-76);
-  sun.position.copy(pos).addScaledVector(sunDir.value,v>.5?-19:19);sun.position.y+=13;sun.target.position.copy(pos);
-  light.intensity=.84-.35*v;sun.intensity=.89-.54*v-.21*seaColor.value;
-  scene.fog.color.lerp(open.haze.setHex(regions[zone].fog).lerp(nightFog,v),1-Math.exp(-dt*2));
-  scene.fog.density=.031+(quality===0?.013:0)+climate.mist*.041+(zone===2?.009:0);
+  // Solar and lunar passes fade to diffuse twilight before the shadow direction flips.
+  const altitude=sin(angle),h=Math.abs(altitude),storm=seaColor.value;
+  const warmth=golden.value=(1-step01(.04,.52,h))*(1-v*.74)*(1-storm*.57);
+  const elevation=Math.max(.23,h);
+  sun.position.copy(sunDir.value).multiplyScalar(altitude<0?-1:1);
+  sun.position.y=elevation;sun.position.normalize().multiplyScalar(26).add(pos);sun.target.position.copy(pos);
+  light.color.setHex(0xe0f0ff).lerp(skyFill,v);
+  light.groundColor.setHex(0xffc7a2).lerp(violet,v);
+  light.intensity=.63-.31*v+.05*storm;
+  sun.intensity=(.91-.56*v)*step01(0,.15,h)*(1-.67*storm);
+  sun.color.setRGB(1,.93-.47*warmth,.76-.53*warmth).lerp(moonLight,v);
+  scene.fog.color.lerp(open.haze.setHex(regions[zone].fog).lerp(amberFog,warmth*.87).lerp(nightFog,v),1-Math.exp(-dt*3));
+  scene.fog.density=.025+(quality===0?.013:0)+climate.mist*.029+storm*.006+(zone===2?.009:0);
   for(const c of chunks.values())if(c.cascade)c.cascade.position.y=.049*sin(8*t);
-  sun.color.setRGB(1,.8+.17*Math.abs(sin(angle)),.62+.31*Math.abs(sin(angle))).lerp(moonLight,v);
   wetness.value=climate.rain;clock.value=t
  }
 
@@ -2443,6 +2583,8 @@ const frontier=horizon?(()=>{
   if(!pool.has(kind))pool.set(kind,[]);pool.get(kind).push(obj)
  }
  function isHere(p){
+  if(p.id==='scribe'&&s.answer===2)return false;
+  if(p.id==='threshold'&&!s.done.scribe)return false;
   if(p.id==='r2'&&machines.glow<=s.time&&!s.seen.glyph)return false;
   if(p.kind==='hunt')return !s.done[p.id]&&(p.zone!==2||night.value>.46||s.deadlines[p.id]>s.time);
   return !(s.done[p.id]&&['cave','chest'].includes(p.kind))}
@@ -2462,7 +2604,7 @@ const frontier=horizon?(()=>{
    }
    if(d>27||!isHere(p)){if(obj)recycle(p.id,obj);continue}
    if(!obj){
-    const variant=p.kind==='folk'?(p.task===undefined?0:1+p.task%4):0,key=p.kind+variant;
+    const variant=p.kind==='folk'?(p.task===undefined?p.dye||0:1+p.task%4):0,key=p.kind+variant;
     obj=pool.get(key)?.pop()||model(p.kind,variant);obj.userData.key=key;
     actors.set(p.id,obj);obj.visible=true;obj.position.set(p.x,floorAt(p.x,p.z),p.z);
     if(p.kind==='chest'||p.kind==='cave'){
@@ -2494,6 +2636,11 @@ const frontier=horizon?(()=>{
  }
  function guideTo(id,auto=false){
   s.route=id;path=[];closePanel();open.best=Infinity;open.stuck=0;open.retries=0;
+  const target=goal();
+  if(target&&(target.z>33)!==(pos.z>33)){
+   if(target.z>33&&!s.done.b12){s.route='ferry';toast('先在南侧渡口登船')}
+   else warp(target.z>33?'b12':'b0','沿航路返回')
+  }
   if(auto&&goal())path=trail(goal());
   dirty=true
  }
@@ -2507,7 +2654,7 @@ const frontier=horizon?(()=>{
   const count=points.filter(q=>q.kind==='beacon'&&s.done[q.id]).length;
   s.party=Math.max(s.party,s.step>=4?5:s.step>=2?4:3);
   ripple(pos,2.5,powers[s.power][1]);shower(pos,'#ffefa8',22);fx(1700,.2);
-  toast((p.kind==='beacon'?'信标 '+count+'/12 · ':p.name+' · ')+'星辉 +'+qty);
+  toast((p.kind==='beacon'?'信标 '+count+'/'+anchors.length+' · ':p.name+' · ')+'星辉 +'+qty);
   if(s.stars>=10&&!s.seen.collect){s.seen.collect=true;toast('成就 · 拾光者　星辉满十',3)}
   scan();save()
  }
@@ -2515,23 +2662,25 @@ const frontier=horizon?(()=>{
   if(s.fight)return;
   const p=byId.get(id);if(!p||!s.done[id]||p.kind!=='beacon')return;
   closePanel();path=[];flight=vertical=0;charge=100;open.seq='';
-  velocity.set(0,0,0);pos.set(p.x,floorAt(p.x,p.z+1.2),p.z+1.2);focusPoint.copy(pos);
+  velocity.set(0,0,0);const x=p.zone>=3?p.x+1.53:p.x;pos.set(x,floorAt(x,p.z+1.2),p.z+1.2);focusPoint.copy(pos);
+  if((zone>=3)!==(p.zone>=3))yaw=game.viewYaw=p.zone>=3?pi:0;
   zone=region(pos.z);stream();scan();toast(msg+' · '+p.name);save()
  }
  function encounter(p){
   s.fight={kind:'horizon',site:p.id,mobs:[]};
   closePanel();path=[];game.safe=.85;game.sprint=0;
-  const rows=(p.id==='heart'?[5,1,3]:[0,1,3]).map((id,i)=>{
-   const x=p.x+sin(i*2.1)*3.5,z=p.z-cos(i*2.1)*3.5,h=id===5?522:id===3?118:68;
+  const rows=(p.id==='warden'?[5,3,4]:p.id==='heart'?[5,1,3]:[0,1,3]).map((id,i)=>{
+   const x=p.x+sin(i*2.1)*3.5,z=p.z-cos(i*2.1)*3.5,h=id===5?(p.id==='warden'?740:522):id===3?118:68;
    return [id,x,z,h,h]
   });
-  spawnEnemies(rows);toast(p.id==='heart'?'巡卫 · 星轨守望者':'击退遗迹守卫')
+  spawnEnemies(rows);toast(p.id==='warden'?'天镜巡卫 · 缄默者':p.id==='heart'?'巡卫 · 星轨守望者':'击退遗迹守卫')
  }
  function win(){
-  const p=byId.get(s.fight.site);open.limit=0;s.fight=null;clearFight();award(p,5);s.rank=Math.min(5,s.rank+1);dirty=true
+  const p=byId.get(s.fight.site);open.limit=0;s.fight=null;clearFight();award(p,5);s.rank=Math.min(5,s.rank+1);save();
+  if(p.id==='warden')talk('天镜重开',crossing.find(r=>r[0]===p.id)[7],'去见抄信人',closePanel)
  }
  function lose(){
-  open.limit=0;s.fight=null;clearFight();heroes.forEach(h=>{h.hp=100;h.e=h.q=0});warp('b0','小队在港口休整')
+  open.limit=0;s.fight=null;clearFight();heroes.forEach(h=>{h.hp=100;h.e=h.q=0});warp(zone>=3&&s.done.b12?'b12':'b0','小队在港口休整')
  }
  function resonate(){
   if(paused||s.fight)return;
@@ -2539,7 +2688,7 @@ const frontier=horizon?(()=>{
   ripple(pos,3,powers[i][1]);shower(pos,powers[i][1],17);fx(1170+i*250,.16);
   if(i===1&&p?.id==='gust'){interact();return}
   if(!p||s.done[p.id]||!p.seq){toast(powers[i][0]+' · '+['照亮附近的星辉痕迹','风托起滑翔翼','林间光蕊绽放'][i]);return}
-  if(journey.some(j=>j[0]===p.id)&&nextStory()?.id!==p.id){toast('先完成日志中的上一段旅程');return}
+  if((p.south||journey.some(j=>j[0]===p.id))&&nextStory()?.id!==p.id){toast('先完成日志中的上一段旅程');return}
   if(p.id==='r6'&&!s.done.b4){toast('碑底刻着风车 · 先点亮风车岭');return}
   if(p.id==='r16'&&(!s.done.v7||!s.done.v8)){toast('先记录雾上之森与月冠古树');return}
   if(p.dark&&night.value<.57){toast('月色下才有影子 · 在营地等到入夜');return}
@@ -2549,14 +2698,20 @@ const frontier=horizon?(()=>{
   if(!p.seq.startsWith(open.seq)){open.seq='';toast('顺序不符 · 观察石碑的光纹');return}
   if(open.seq!==p.seq){toast('已共鸣 '+open.seq.length+' / '+p.seq.length);return}
   open.seq='';
-  if(p.id==='heart'||p.id==='r11'){encounter(p);return}
+  if(p.id==='heart'||p.id==='r11'||p.id==='warden'){encounter(p);return}
   const line=journey.find(j=>j[0]===p.id);
   award(p,2);
+  if(p.south){
+   const row=crossing.find(q=>q[0]===p.id);talk(p.name,row[5]+'　/　'+row[7],'收录见闻',closePanel);return
+  }
   if(line)talk(p.name,line[2]+(p.id==='lamp'?' 琥桃加入小队。':p.id==='leaf'?' 霁舟加入小队。':''),'继续探索',closePanel)
  }
  function interact(){
   if(open.room){readClue();return}
   scan();const p=active;if(!p||paused)return;path=[];open.touch=s.time+.43;
+  if(p.id==='ferry'){ferry();return}
+  if(p.south&&!p.seq){visitSouth(p);return}
+  if(p.south&&!s.done[p.id]&&nextStory()!==p){toast('先完成日志中的上一段旅程');return}
   if(p.kind==='relic'){relic(p);return}
   if(p.kind==='hunt'){
    const left=Math.ceil(s.deadlines[p.id]-s.time);
@@ -2574,6 +2729,15 @@ const frontier=horizon?(()=>{
   }
   if(p.kind==='folk'){
    const [name,desc,id]=commissions[p.task],done=s.done[p.id],ready=s.done[id],accepted=s.accepted[p.id];
+   if(p.task>=15){
+    const [story,reply]=shoreErrands[p.task-15];
+    talk(name,done?reply:ready?'这枚星辉上的痕迹我认得。':story+' '+desc+'。',
+     done?'道别':ready?'交给委托人':accepted?'继续追踪':'接受委托',()=>{
+      if(done){closePanel();return}
+      if(ready){award(p,3);talk(name,reply,'收好回礼',closePanel)}
+      else{s.accepted[p.id]=true;guideTo(id,true);save()}
+     });return
+   }
    talk(name,(night.value>.5?'夜巡正好遇见你。':'早安，旅人。')+(done?'多谢你，港口一直记得你的帮助。':ready?'见到你带来的星辉，我就放心了。':desc+'，再回来告诉我吧。'),
     done?'道别':ready?'交付星辉记录':accepted?'继续追踪':'接受委托',()=>{
      closePanel();if(done)return;
@@ -2594,7 +2758,7 @@ const frontier=horizon?(()=>{
   if(p.id==='gust'){if(s.power!==1){toast('切换至流风后互动');return}s.done.gust=true;if(s.accepted.q5)s.route='q5';machines.wind=s.time+7;dirty=true;toast('升空花已苏醒 · 走入气流');return}
   if(p.seq){
    if(!s.done[p.id]){
-    panel(p.name,(p.dark?'入夜后观察星影。':'')+(p.high?'先借气流升空。':'')+'依次释放 '+[...p.seq].map(v=>powers[v][0]).join(' → ')+'。');
+    panel(p.name,(p.south?crossing.find(row=>row[0]===p.id)[6]+' ':'')+(p.dark?'入夜后观察星影。':'')+(p.high?'先借气流升空。':'')+label('cycle')+' 切换，'+label('skill')+' 依次释放 '+[...p.seq].map(v=>powers[v][0]).join(' → ')+'。');
     powers.forEach(([n],i)=>button(n,()=>{s.power=i;closePanel();resonate()}))
    }else toast('装置已点亮');
    return
@@ -2622,7 +2786,7 @@ const frontier=horizon?(()=>{
   return Math.abs(x+4)<1.55&&z>=10&&z<=21.5?Math.max(1.30,h):h
  }
  function resolve(p,r){
-  p.x=clamp(p.x,-47,47);p.z=clamp(p.z,-130,25);
+  p.x=clamp(p.x,-47,47);p.z=clamp(p.z,-130,161);
   for(let pass=0;pass<2;pass++)for(const o of obstacles){
    if(o.r<=0||p.y>o.top+.25)continue;
    const d=dist(p,o);
@@ -2781,7 +2945,7 @@ const frontier=horizon?(()=>{
   }
   const candidates=[];
   function consider(x,z,parent,step){
-   if(Math.abs(x)>39||z< -124||z>22)return;
+   if(Math.abs(x)>39||z< -124||z>156)return;
    const id=x*512+z;
    if(cells.has(id)||blocked.has(id))return;
    if(!s.done.leaf&&Math.abs(x)<4&&z===-88)return;
@@ -2897,8 +3061,9 @@ const frontier=horizon?(()=>{
    p.y=floorAt(p.x,p.z)+.53+.19*sin(t*2)
   }
   const lamp=open.lamp;
-  lamp.position.copy(pos);lamp.position.y+=1.77;
-  lamp.intensity=machines.glow>t?2.2:night.value*.75;
+  lamp.position.copy(pos);lamp.position.y+=2.13;
+  lamp.position.x+=sin(game.viewYaw)*1.46;lamp.position.z+=cos(game.viewYaw)*1.46;
+  lamp.intensity=machines.glow>t?2.2:night.value*.39;
   const lift=['draft','gust'].map(byId.get.bind(byId)).find(p=>s.done[p.id]&&dist(pos,p)<21);
   open.air.forEach((a,i)=>{
    a.visible=!!lift;if(!lift)return;
@@ -2943,7 +3108,7 @@ const frontier=horizon?(()=>{
   if(quay<10&&t>(m.townAt||0)){
    fx(380,.135,.13*(1-quay/10));m.townAt=t+2.8+random()*3
   }
-  const gains=[.085*clamp(1-(12-pos.z)/19,0,1),zone===1?.031:.008,zone===2?.009:.003,climate.rain*.025];
+  const gains=[.085*clamp(1-Math.max(12-pos.z,pos.z-48,0)/19,0,1),zone===1?.031:.008,zone===2?.009:.003,climate.rain*.025];
   m.winds.forEach((g,i)=>g.gain.setTargetAtTime(s.sound?gains[i]:0,t,.43));
   if(game.run>.36&&!flight&&t>m.foot){
    fx(mode==='游泳'?2700:Math.abs(pos.x-road(pos.z))<2?410:910,.093,.125);
@@ -2955,7 +3120,7 @@ const frontier=horizon?(()=>{
    m.bird=t+3.9+random()*4
   }
   m.tracks.forEach((tr,i)=>{
-   const on=s.music&&zone===i;
+   const on=s.music&&zone%3===i;
    tr.gain.gain.setTargetAtTime(on?.045:0,t,.52);
    if(!on||tr.next>t+.08)return;
    const [midi,len]=tr.data[tr.index++%tr.data.length],note=audio.createOscillator(),g=audio.createGain();
@@ -2979,13 +3144,12 @@ const frontier=horizon?(()=>{
   $('objective').insertAdjacentHTML('beforeend','<span id="meter"><i></i></span>');
   $('action').onclick=interact;$('rose').onclick=()=>{if(!open.room)atlas()};$('cycle').onclick=cycle;
   $('power').onclick=()=>{start();resonate()};$('jump').onclick=()=>{start();jump()};
-  text($('hint'),'G 跳跃 / 滑翔　Shift 奔跑　F 互动　C 切换共鸣　R 释放');
   $('close').parentElement.firstChild.nodeValue='✦　微光岛　/　世界的回响';
   open.cartography=document.createElement('canvas');const img=open.cartography;
-  img.width=200;img.height=320;const ctx=img.getContext('2d');
-  for(let i=0;i<200;i++)for(let j=0;j<320;j++){
+  img.width=200;img.height=600;const ctx=img.getContext('2d');
+  for(let i=0;i<200;i++)for(let j=0;j<600;j++){
    const x=i*.5-50,z=j*.5-132,y=height(x,z);
-   ctx.fillStyle=y<0?'#175268':y<.7?'#caba89':pathGap(x,z)<0?'#e2c791':y>9?'#c1ac81':['#559378','#94ae60','#326c70'][region(z)];
+   ctx.fillStyle=y<0?'#175268':y<.7?'#caba89':pathGap(x,z)<0?'#e2c791':y>9?'#c1ac81':['#559378','#94ae60','#326c70','#43a390','#bd7347','#747ab8'][region(z)];
    ctx.fillRect(i,j,1,1);
    ctx.fillStyle='rgba(12,27,48,'+clamp(.08*(height(x+.5,z+.5)-y)+.06,0,.65)+')';ctx.fillRect(i,j,1,1)
   }
@@ -2994,10 +3158,10 @@ const frontier=horizon?(()=>{
  function drawMap(el,x,z,scale,small){
   const ctx=el.getContext('2d'),w=el.width,h=el.height;
   const xy=p=>[w*.5+(p.x-x)*scale,h*.5+(p.z-z)*scale];
-  ctx.fillStyle='#123c55';ctx.fillRect(0,0,w,h);ctx.drawImage(open.cartography,w*.5-(50+x)*scale,h*.5-(132+z)*scale,100*scale,160*scale);
+  ctx.fillStyle='#123c55';ctx.fillRect(0,0,w,h);ctx.drawImage(open.cartography,w*.5-(50+x)*scale,h*.5-(132+z)*scale,100*scale,300*scale);
   ctx.textAlign='center';ctx.textBaseline='middle';ctx.shadowColor='#132234';ctx.shadowBlur=3;
   if(!small)for(const [i,r] of regions.entries()){
-   ctx.font='bold 19px sans-serif';ctx.fillStyle='#fff9dc';ctx.fillText(r.name,...xy({x:-9,z:-50*i-5}))
+   ctx.font='bold 19px sans-serif';ctx.fillStyle='#fff9dc';ctx.fillText(r.name,...xy({x:-9,z:[-5,-55,-105,61,97,130][i]}))
   }
   const mark=(p,c,n)=>{
    ctx.beginPath();ctx.arc(...xy(p),n,0,turn);ctx.fillStyle=c;ctx.fill();ctx.lineWidth=1.6;ctx.strokeStyle='#e5ffff';ctx.stroke()
@@ -3021,28 +3185,30 @@ const frontier=horizon?(()=>{
  function atlas(){
   panel('星辉地图','拖动浏览，滚轮缩放。点亮信标可传送，点空白处标记。');
   const map=document.createElement('canvas');map.id='atlas';$('options').append(map);
-  let x=pos.x*.45,z=clamp(pos.z,-97,-6),scale=8,dragging;
+  let x=pos.x*.45,z=clamp(pos.z,-97,127),scale=8,dragging;
   const draw=()=>{map.width=2*map.clientWidth;map.height=2*map.clientHeight;drawMap(map,x,z,scale,false)};
-  const zoom=f=>{scale=clamp(scale*f,3,31);draw()};
+  const zoom=f=>{scale=clamp(scale*f,1,31);draw()};
   map.onwheel=e=>{e.preventDefault();zoom(Math.exp(-e.deltaY*.0015))};
   map.onpointerdown=e=>{map.setPointerCapture(e.pointerId);dragging=[e.clientX,e.clientY,x,z]};
   map.onpointermove=e=>{
    if(!dragging)return;
    const [a,b,u,v]=dragging;
-   x=clamp(u-2*(e.clientX-a)/scale,-48,48);z=clamp(v-2*(e.clientY-b)/scale,-130,26);draw()
+   x=clamp(u-2*(e.clientX-a)/scale,-48,48);z=clamp(v-2*(e.clientY-b)/scale,-130,161);draw()
   };
   map.onpointercancel=()=>dragging=null;
   map.onpointerup=e=>{
    if(!dragging)return;
    const delta=Math.hypot(e.clientX-dragging[0],e.clientY-dragging[1]);dragging=null;
    if(delta>6)return;
-   const p={x:clamp(x+(2*e.offsetX-map.width/2)/scale,-46,46),z:clamp(z+(2*e.offsetY-map.height/2)/scale,-129,24),name:'自定义标记',id:'pin'};
+   const p={x:clamp(x+(2*e.offsetX-map.width/2)/scale,-46,46),z:clamp(z+(2*e.offsetY-map.height/2)/scale,-129,158),name:'自定义标记',id:'pin'};
    const near=points.filter(q=>isHere(q)&&(q.kind==='beacon'||q.kind==='folk'||q.kind==='seal'||dist(q,pos)<13)&&dist(p,q)*scale<20).sort((a,b)=>dist(p,a)-dist(p,b))[0];
    if(near?.kind==='beacon'&&s.done[near.id]&&!s.fight){warp(near.id);return}
    if(!near)s.pin=p;
-   guideTo(near?.id||'pin');toast('已追踪 · '+(near?.name||p.name))
+   guideTo(near?.id||'pin');if(s.route!=='ferry')toast('已追踪 · '+(near?.name||p.name))
   };
-  button('−',()=>zoom(.76));button('＋',()=>zoom(1.32));button('全图',()=>{x=0;z=-52;scale=Math.max(2,map.height/161);draw()});
+  button('−',()=>zoom(.76));button('＋',()=>zoom(1.32));button('全图',()=>{x=0;z=16;scale=map.height/300;draw()});
+  button('群岛',()=>{x=0;z=-52;scale=map.height/161;draw()});
+  button('彼岸大陆',()=>{x=0;z=98;scale=map.height/130;draw()});
   button('清除标记',()=>{s.pin=null;s.route='';save();atlas()});
   paragraph('青色信标　·　黄色居民　·　紫色机关');
   regions.forEach((r,i)=>{
@@ -3059,7 +3225,7 @@ const frontier=horizon?(()=>{
   text($('power'),powers[s.power][0]);text($('jump'),flight===2?'收翼':flight?'滑翔':'跳跃');
   $('meter').firstChild.style.transform='scaleX('+charge/100+')';
   if(open.last!==s.power){$('ui').style.setProperty('--energy',powers[s.power][1]);open.last=s.power}
-  text($('bossName'),'星轨守望者');
+  text($('bossName'),s.fight?.site==='warden'?'天镜巡卫 · 缄默者':'星轨守望者');
   text($('skill').firstElementChild,s.fight?current.el:powers[s.power][0][0]);
   const chargeLeft=Math.max(0,(open.pulse||0)-s.time);
   if(!s.fight){
@@ -3079,9 +3245,13 @@ const frontier=horizon?(()=>{
  }
  function logbook(){
   const next=nextStory(),page=episode.find(e=>e[0]===next?.id);
-  panel(page?.[4]||'航路日志',page?['灯塔玻璃里留着敲门声。','寻找旧村灶边的两只碗。','月光会把另一行字写在石刻背后。','回到码头尽头，寻找没有邮戳的来信。','进入钟楼下的档案室，查看星图桌。'][episode.indexOf(page)]:journey[s.step]?.[2]||'星盘又响了一次。');
+  const chapter=next?.south?nextSouth():null;
+  panel(chapter?chaptersSouth[chapter[1]]:page?.[4]||'航路日志',chapter?passageText(chapter)[0]:next?.id==='ferry'?'大陆上的守望人寄来了一封信。到港口南面的栈桥乘船。':page?['灯塔玻璃里留着敲门声。','寻找旧村灶边的两只碗。','月光会把另一行字写在石刻背后。','回到码头尽头，寻找没有邮戳的来信。','进入钟楼下的档案室，查看星图桌。'][episode.indexOf(page)]:journey[s.step]?.[2]||'星盘又响了一次。');
   if(next)button('跟随光灵 · '+next.name,()=>guideTo(next.id,true),!!s.fight,'primary mission');
-  else button('回顾终幕',finale);
+  else button('回顾彼岸结局',shoreEnding);
+  if(s.done.vault)button('回顾钟楼终幕',finale);
+  if(!s.done.b12&&next?.id!=='ferry')button('探索大陆 · 去南侧渡口',()=>guideTo('ferry',true),!!s.fight);
+  button('彼岸篇 · 十二双鞋',crossingLog);
   button('回响手记',recordMenu);if(s.choice)button('回顾星盘抉择',ending);
   paragraph('风笺港西北的岩壁上，用辉光显现隐匿的碑文。');
   button(s.done.r2?'✓ 隐藏碑文':'循迹 · 隐藏碑文',()=>guideTo('r2'),!!s.done.r2);
@@ -3117,7 +3287,7 @@ const frontier=horizon?(()=>{
  function bag(){
   panel('行囊','星辉碎片 '+s.stars+'　·　星尘 '+s.dust+'　·　强化 '+s.rank+' / 5');
   for(const h of heroes.slice(0,s.party))button(h.name+'　'+h.el+'　'+h.hp+' HP',()=>{closePanel();select(h.id)},!h.hp);
-  paragraph('共鸣 · C 切换，R 释放。辉光照亮符号，流风托起滑翔翼，森息催发林间光蕊。');
+  paragraph('共鸣 · '+label('cycle')+' 切换，'+label('skill')+' 释放。辉光照亮符号，流风托起滑翔翼，森息催发林间光蕊。');
   powers.forEach(([n],i)=>button(n,()=>{s.power=i;closePanel()}));
   button('探索图鉴',archive,false,'mission')
  }
@@ -3135,12 +3305,13 @@ const frontier=horizon?(()=>{
    open.overlook=null;clearInput()
   }
   photo=!photo;$('ui').hidden=photo;$('labels').hidden=photo;
-  if(photo){const b=document.createElement('button');b.id='returnPhoto';text(b,'退出拍照 · P');b.onclick=picture;document.body.append(b);const a=document.createElement('button');a.id='snapshot';text(a,'保存照片');a.onclick=capture;document.body.append(a)}
+  if(photo){const b=document.createElement('button');b.id='returnPhoto';text(b,'退出拍照 · '+label('photo'));b.onclick=picture;document.body.append(b);const a=document.createElement('button');a.id='snapshot';text(a,'保存照片');a.onclick=capture;document.body.append(a)}
   else{$('returnPhoto')?.remove();$('snapshot')?.remove()}
  }
  function market(){
   panel('风笺补给站','星尘 '+s.dust+'　·　旅途中的一盏灯');
   button('休息 · 体力和生命恢复',()=>{charge=100;for(const h of heroes)h.hp=100;closePanel();save()});
+  button('等到日出',()=>{s.time+=((116-s.time%120)+120)%120;closePanel();save()});
   button('等到月出',()=>{s.time+=((83-s.time%120)+120)%120;closePanel();save()});
   button('强化小队 · 5 星尘',()=>{s.dust-=5;s.rank++;closePanel();save()},s.dust<5||s.rank>=5)
  }
@@ -3307,11 +3478,12 @@ const frontier=horizon?(()=>{
  ];
  function nextStory(){
   const id=!s.step?'letter':!s.done.log?'log':s.step<3?journey[s.step][0]:!s.done.mold?'mold':
-   s.step<4?'leaf':!s.done.pool?'pool':s.step<6?journey[s.step][0]:!s.done.mail?'mail':!s.done.vault?'vault':'';
+   s.step<4?'leaf':!s.done.pool?'pool':s.step<6?journey[s.step][0]:!s.done.mail?'mail':!s.done.vault?'vault':!s.done.b12?'ferry':nextSouth()?.[0];
   return byId.get(id)
  }
  function recordMenu(){
   panel('回响手记','在旅途中解锁的航簿、拓片和口述记录。');
+  button('彼岸篇 · 十二双鞋',crossingLog);
   for(const [id,,, ,title,who,a,b] of episode)button((s.done[id]?'◆ ':'○ ')+title,()=>{
    panel(title,who+' · '+a);paragraph(b);button('返回手记',recordMenu)
   },!s.done[id],'mission');
@@ -3413,6 +3585,7 @@ const frontier=horizon?(()=>{
     (shared?'议事厅挂出了每一份证词。争论一直持续到黎明，但没有人再被迫做同一个梦。':'每个港口都收到一张空白的回信纸。几个月后，第一艘船载着不同笔迹的故事回来了。')+
     (s.choice===1?'海灯照亮归船。':'云层里有另一道光，正向我们眨眼。'));
   button('回到风笺港',()=>{if(open.room)outside();else closePanel();warp('b0')},false,'primary');
+  button('前往渡口',()=>{if(open.room)outside();else closePanel();warp('b0');guideTo('ferry',true)});
   button('回响手记',recordMenu)
  }
  function memoryScene(){
@@ -3435,9 +3608,24 @@ const frontier=horizon?(()=>{
    const x=-6.2+i*.72;k.box(snow,x,2.26+sin(i)*.19,6,.42,.32,.041,i*.06);
    k.ball(0xb9453f,x,2.25+sin(i)*.19,6.04,.071)
   }
-  open.post=k.bake(scene,mat,false)
+  open.post=k.bake(scene,mat,false);
+  for(let j=0;j<12;j++){
+   const x=(j-5.5)*1.48,z=50.61+sin(j)*.21;
+   k.tube(0xffb542,x,4+.032*x*x,z,.18,.47,.21,8);
+   k.ball(0xfff6be,x,3.69+.032*x*x,z,.079)
+  }
+  open.homeLights=k.bake(scene,flat,false);
+  for(let j=0;j<12;j++){
+   const a=turn*j/12;
+   k.box(0xffedcf,4.63*sin(a),4.63*cos(a),0,.5,.34,.04,a);
+   k.ball(0xff924c,4.63*sin(a),4.63*cos(a),-.05,.053)
+  }
+  open.letters=k.bake(scene,flat,false);
+  open.letters.position.set(0,height(0,147)+5.3,146.4)
  }
  function revealMemories(){
+  open.homeLights.visible=s.answer===2;
+  open.letters.visible=s.answer===1;open.letters.rotation.z=s.time*.17;
   open.beam.visible=!!s.done.log;open.islets.visible=!!s.done.mail;
   open.festival.visible=s.legacy===1;open.post.visible=s.legacy===2;
   open.post.rotation.y=sin(s.time*.66)*.045
@@ -3545,7 +3733,7 @@ const frontier=horizon?(()=>{
   if(s.fight){cast('q');return}
   if(open.room){readClue();return}
   if(open.pulse>s.time){toast('感知恢复中 · '+Math.ceil(open.pulse-s.time)+' 秒');return}
-  const relic=points.filter(p=>!s.done[p.id]&&['relic','cave','view'].includes(p.kind)).sort((a,b)=>dist(a,pos)-dist(b,pos))[0];
+  const relic=points.filter(p=>!s.done[p.id]&&['relic','cave','view'].includes(p.kind)&&isHere(p)&&(!p.south||p===nextStory())&&(p.z>33)===(pos.z>33)).sort((a,b)=>dist(a,pos)-dist(b,pos))[0];
   open.pulse=s.time+8;machines.glow=s.time+7;
   ripple(pos,9,0x9cefff);fx(2700,.24);
   if(relic){s.route=relic.id;toast('记忆的回声 · '+relic.name);dirty=true}else toast('沿途的回声已收录')
@@ -3605,6 +3793,169 @@ const frontier=horizon?(()=>{
    const el=button(title+'　'+label(k),()=>{capturing=k;text(el,'请按新键…');el.focus()},k==='pause');
    el.dataset.bind=k
   }
+ }
+
+
+ // Continuous south coast. All large structures share the chunk's collision and disposal lifecycle.
+ function dressShore(c,k,inside){
+  const stone=0xe1d4ba,jade=0x266779,blue=0x304872;
+  function pillar(x,z,top,r,hue){
+   const h=height(x,z);
+   k.tube(hue,x,(top+h-1)*.5,z,r,top-h+1,r*.72,8);
+   k.tube(gold,x,top-.56,z,r*.82,.18);
+   k.tube(hue,x,top,z,r*.97,.34,r*1.12);
+   c.solids.push({x,z,r,top:top+.32})
+  }
+  // The first sight on landing is a line of sailcloth above the salt sheds.
+  for(const x of [-12,-6,5,11,17])if(inside(x,44)){
+   const z=44+.12*x;
+   k.tube(jade,x,.23,z,.76,.74,1.37,8);
+   k.tube(bark,x,3,z,.062,5,.048);
+   for(const d of [-1,1]){
+    const u=x+d*1.74,v=z+d*.14;
+    k.tri(d===1?0xff9349:snow,[x,1,z],[x,4.9,z],[u,1.38,v]);
+    k.tri(d===1?0xff9349:snow,[x,1,z],[u,1.38,v],[x,4.9,z])
+   }
+   k.tri(0xef613f,[x,5.42,z],[x,5,z],[x-1.13,5.21,z])
+  }
+  for(const [z,h,col] of [[60,6.1,jade],[81,6.6,0xa24634],[109,7.1,0xa24634],[147,9.5,blue]]){
+   if(!inside(0,z))continue;
+   const high=height(0,z)+h,w=z===147?6.6:4.1;
+   for(const d of [-1,1]){
+    const x=d*w;
+    pillar(x,z,high,.61,stone);
+    k.tube(col,x,high+.98,z,.92,1.6,0,6);
+    k.ball(gold,x,high+1.82,z,.158);
+    k.rod(col,[x,high-2,z],[x*.49,high,z],.21);
+    k.box(col,x*.81,high-1.72,z,.88,3.04,.09);
+    k.box(gold,x*.81,high-2.16,z-.06,.48,.48,.044,.785);
+    k.box(gold,x*.81,high-3,z,.91,.11,.12)
+   }
+   k.box(col,0,high,z,2*w+.6,.43,.55);
+   k.box(gold,0,high+.29,z,2*w+.69,.13,.56);
+   if(z!==147){
+    for(let i=-4;i<=4;i++){
+     const y=high-1.37+.046*i*i;
+     k.rod(bark,[i*.68,high,z],[i*.68,y,z],.023);
+     k.tube(i%2?gold:0xffca5b,i*.68,y,z,.22,.41,.118,8);
+     k.ball(gold,i*.68,y-.25,z,.064)
+    }
+   }
+  }
+  // Wind-cut layered hoodoos on the ochre rim.
+  for(const d of [-1,1])for(let j=0;j<6;j++){
+   const x=d*(29+2*sin(4*j)),z=82+j*5.1;
+   if(!inside(x,z))continue;
+   const y=height(x,z),h=5+2*cos(j*2+d);
+   k.tube(0xa04d36,x,y+h*.36-1.2,z,1.87,h*.72+2.4,1.06,6);
+   k.tube(0xd78043,x,y+h*.86,z,1.11,h*.28,1.52,6);
+   k.tube(0xf1b666,x,y+h+.11,z,1.65,.22,1.67,6);
+   k.tube(0xb74e36,x,y+h+.62,z,1.68,.84,1.78,6);
+   c.solids.push({x,z,r:1.64,top:y+h+1.1})
+  }
+  if(inside(0,147)){
+   // Armillary instrument: a fixed meridian and a turning inner calendar.
+   const top=height(0,147)+5.3,m=new Craft();
+   for(let i=0;i<36;i++){
+    const a=i*turn/36,b=(i+1)*turn/36;
+    k.rod(i%3?blue:gold,[4*cos(a),top+4*sin(a),147],[4*cos(b),top+4*sin(b),147],.162);
+    m.rod(gold,[3.35*cos(a),3.35*sin(a),0],[3.35*cos(b),3.35*sin(b),0],.077);
+    if(i%3===0)m.box(i%9?stone:gold,3*cos(a),3*sin(a),0,i%9?.39:1.2,.13,.25,a)
+   }
+   m.ball(0xffca5b,0,0,0,.95,.95,.95,2);
+   m.rod(gold,[-2.86,0,0],[2.86,0,0],.054);
+   m.ball(snow,2.03,0,0,.31,.31,.31,1);
+   const ring=m.bake(c.root,wallMat);ring.position.set(0,top,147);c.wheels.push(ring)
+  }
+  for(let j=0;j<18;j++){
+   const a=turn*j/18,x=8.7*cos(a),z=136+8.7*sin(a);
+   if(!inside(x,z)||Math.abs(x)<2.8||j%3===0)continue;
+   const y=height(x,z)+1.3+(j%3)*.77;
+   pillar(x,z,y,.42,blue);k.ball(0xa4fdff,x,y+.68,z,.26,.68,.26)
+  }
+ }
+
+
+ // Mainland chapter order derives from the same journal flags as the island.
+ const chaptersSouth=['第五章 · 空船靠岸','第六章 · 逆风邮路','第七章 · 天镜之下','尾声 · 门外的人'];
+ site('ferry','folk','渡船 · 去往晞盐海湾',-3.62,15.86,{dye:3});
+ const shoreErrands=[
+  ['我爹说船底的盐是甜的，我一直以为他在哄我。','盐里有半颗麦芽糖。他从前每次回港，都把糖藏在缆绳缝里。'],
+  ['师妹听不见铃声，我想给她做一只看得见声音的铃。','原来晚霞也分七层。用七色琉璃做铃舌，她转动手腕，就能看见一整片晚霞。'],
+  ['我照着天上的星座织了一条鱼，它却一直倒着游。','倒过来看，鱼在往海里跳。教我织布的人，一定是坐在湖边想家了。']
+ ];
+ const crossing=[
+  ['dock',0,'码头守望人 · 沅七',1,56,'沅七','你是来认领那条船的？它每年都回这里一次。船里一共十二双湿鞋，只有一双的鞋尖朝着岸。','那双最小的鞋是我的。船上的人把我送上岸，叫我去晾干每一封信。我晾了二十年，终于有一封显了字。',null,1],
+  ['salt',0,'盐壳下的信',12,64,'阿棠','信纸摸起来像砂糖。你托着一角，我来揭。慢一点，墨水还会跟着盐一起掉。','「棠，别数人，数铃声。第十二响过后，送信人留在这里，就不必再上船了。」落款的月牙被水泡掉了一半。','01'],
+  ['ledger',0,'渡口过秤簿',-9,68,'琥桃','我找到了那天的货重。卸了十二箱信，船却比进港时重了一点。是有人替她去了海上吗？','柜底压着一把齿形不同的铜钥匙。原来他们把十二只铃铛拆了下来，铸成一只会替人告别的钟。',null],
+  ['smith',1,'铸铃师 · 祝枝',-5,87,'祝枝','十二只里我偷偷调换了一只，真的还在我身上。你们听见的敲门声，是有人在试着把它从钟里敲出来。','请替我决定这只铃的去处。带上山，失散的人会听见归途。留在驿站，往后每个走丢的孩子都能叫醒我。',null,2],
+  ['chime',1,'旧驿分风架',9,102,'霁舟','绳索缠了三圈，先让叶片张开，再送风，最后点亮铜镜。等回声停下来，把耳朵贴近一点。','我听到两个人。一个在念船员的名字，另一个在纠正她的乡音。若是同一份记忆，怎么会有人念错呢？','210'],
+  ['rubbing',1,'逆向路碑',-7,110,'阿棠','这是我小时候画在母亲手背上的月牙。她每到一个地方，就照样子在路碑背面刻一笔。','最后一笔转向山顶。石粉下面还藏了半行字。「到高处去，先关掉替我说话的东西。」',null],
+  ['lens',2,'守镜人 · 谷雨',1,125,'谷雨','塔上那位抄信人早就不再说话了。有一次我递给她一杯茶，她在杯底敲了三短一长。','天镜只认一条回家的路。等它把你们当成偏航的船，就打碎锁住镜轴的巡卫。小心，别伤到镜子里的人。',null,4],
+  ['warden',2,'缄默镜轴',0,136,'谷雨','沿镜轴依次唤起流风、辉光和森息。','最后一枚镜片翻转，十二个不同的港口出现在镜面上。','102'],
+  ['scribe',2,'抄信人 · 晚汐',0,144,'晚汐','我记得有个小女孩把月亮画在我手上。可这二十年里，每天都有十二个声音叫我母亲。我不知道哪个梦是自己的。','阿棠把手递过去。一笔，两笔。晚汐忽然笑了。「你小时候总把月亮画反。今天也一样。」',null,3],
+  ['threshold',3,'风笺港的家书',-4,7,'阿棠','我练了二十年的开场白，一句也没用上。','门外响起敲门声。这一次，阿棠没有等到第四下。',null]
+ ];
+ crossing.forEach(([id,,name,x,z,,,,seq,dye])=>site(id,dye?'folk':seq?'seal':'relic',name,x,z,{seq,dye,south:true}));
+ function nextSouth(){return crossing.find(([id])=>!s.done[id])}
+ function passageText(row){
+  const [id,,,,,,a,b]=row;
+  let first=a,last=b;
+  if(id==='dock')first=(s.choice===1?'海灯把船送回来了。':'你们在云上画的航线，正落在我家的屋顶。')+a;
+  if(id==='ledger')first=(s.legacy===1?'港口公开的证词里少了这一页。':'我把各岛寄回的账页拼好了。')+a;
+  if(id==='lens')first=(s.bell===1?'你带来的铜铃一响，塔里的灯全亮了。':'昨晚驿站传来铃声，一个小孩找到了回家的路。')+a;
+  if(id==='threshold'){
+   first=a+(s.answer===1?'晚汐留在山上，一天写一封信。今天邮差把第一封送到了。信里只有一张画反的月亮。':'晚汐坐船回来了。她把十一把钥匙分给同行的家人，最后那一把，却怎么也打不开家门。');
+   last=(s.bell===1?'窗檐下挂着从山上带回的旧铃。':'孩子们从驿站捎来一整袋手绘的路标。')+(s.answer===1?'阿棠翻过信纸，画了另一弯月牙。两张纸对上，正好是一轮满月。':b)
+  }
+  return [first,last]
+ }
+ function crossingLog(){
+  panel('彼岸篇 · 十二双鞋','风笺港南侧有渡船。抵达后可以用地图上的回帆埠往返。');
+  for(const row of crossing){
+   const [id,ch,name]=row,complete=s.done[id];
+   button((complete?'◆ ':'○ ')+chaptersSouth[ch].split(' · ')[0]+'　'+name,()=>{
+    if(!complete){guideTo(id,true);return}
+    const [a,b]=passageText(row);panel(name,row[5]+'　/　'+a);paragraph(b);button('返回彼岸篇',crossingLog)
+   },!complete&&nextStory()?.id!==id,'mission')
+  }
+  if(s.done.threshold)button('回顾彼岸结局',shoreEnding);
+  button('返回日志',logbook)
+ }
+ function shoreEnding(){
+  const [a,b]=passageText(crossing.at(-1));
+  panel(s.answer===1?'彼岸终幕 · 纸上的满月':'彼岸终幕 · 敲门三次',a);
+  paragraph(b);paragraph(s.answer===1?'极星台的镜环仍在为各岛投递家书。':'回帆埠挂起迎船的灯，每盏灯都写着一个人的名字。');
+  button('继续漫游',closePanel,false,'primary');button('彼岸手记',crossingLog)
+ }
+ function visitSouth(p){
+  const row=crossing.find(([id])=>id===p.id),id=p.id;
+  if(s.done[id]){crossingLog();return}
+  if(nextStory()!==p){toast('先去'+(nextStory()?.name||'风笺港')+' · 日志可引路');return}
+  const title=chaptersSouth[row[1]],who=row[5],[a,b]=passageText(row);
+  function finish(){
+   award(p,3);closePanel();
+   if(id==='threshold')shoreEnding()
+  }
+  sceneText(title,who,a,p);
+  button('听下去',()=>{
+   sceneText(title,id==='scribe'?'阿棠':who,b,p);
+   if(id==='smith'||id==='scribe'){
+    const labels=id==='smith'?['带铜铃上山','把铃留在驿站']:['留在塔上寄回家书','一起乘船回家'];
+    labels.forEach((label,i)=>button(label,()=>{s[id==='smith'?'bell':'answer']=i+1;finish()}))
+   }else if(id==='rubbing'){
+    button('向月牙的开口走',()=>{closePanel();toast('这一面刻的是来路，看看碑背')});
+    button('拓下碑背的月影',finish)
+   }else button('收录见闻',finish,false,'primary')
+  },false,'primary')
+ }
+ function ferry(){
+  panel('渡船 · 晞盐海湾','船夫把踏板搭上码头。对岸的盐工正在收帆。'+(s.done.vault?'阿棠已经带上了那本航簿。':'可先自由探索，完成钟楼地窖后接续彼岸篇。'));
+  button('扬帆去回帆埠',()=>{
+   if(!s.done.ferry)award(byId.get('ferry'));
+   if(!s.done.b12)award(byId.get('b12'));
+   s.route='';warp('b12','渡海抵达')
+  },!!s.fight,'primary')
  }
 
 
