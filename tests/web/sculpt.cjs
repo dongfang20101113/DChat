@@ -30,10 +30,29 @@ const key='dchat.horizon.v1',out=process.env.TIDES_SHOTS;
  }));
  assert.equal(portraits.length,5);
  assert.equal(new Set(portraits).size,5);
+ const lens=p.locator('#portraitLens');
+ const distance=(await read()).zoom;
  for(const [i,name] of ['绯梨','汐音','青芒','琥桃','霁舟'].entries()){
   await press(String(i+1));await wait(340);
   assert.ok((await p.innerText('#squad .selected')).includes(name));
-  await shot('member'+i)
+  await shot('member'+i);
+  // Exercise each rig with both the blink and the hair morph enabled.
+  // Decode the real exported image rather than accepting a download name.
+  await press('p');await lens.click();await wait(830);
+  await shot('portrait'+i);
+  const ready=p.waitForEvent('download');await p.click('#snapshot');
+  const file=await ready;
+  assert.equal(await file.failure(),null);
+  const chunks=[];
+  for await(const chunk of await file.createReadStream())chunks.push(chunk);
+  const png=Buffer.concat(chunks).toString('base64');
+  const size=await p.evaluate(async data=>{
+   const img=new Image();img.src='data:image/png;base64,'+data;
+   await img.decode();return [img.naturalWidth,img.naturalHeight]
+  },png);
+  assert.deepEqual(size,[1000,660],name);
+  await p.click('#returnPhoto');await wait(320);
+  assert.equal(await lens.count(),0)
  }
  await press('1');await p.keyboard.down('s');
  try{
@@ -43,8 +62,6 @@ const key='dchat.horizon.v1',out=process.env.TIDES_SHOTS;
  }finally{await p.keyboard.up('s')}
  await wait(1350);
  await press('p');await p.waitForSelector('#snapshot');
- const lens=p.locator('#portraitLens');
- const distance=(await read()).zoom;
  await lens.click();await wait(760);
  assert.equal(await lens.getAttribute('aria-pressed'),'true');
  await shot('portrait');
