@@ -160,8 +160,9 @@ p{font-weight:500;color:#e1f1ef;line-height:1.8;margin:9px 0 13px;white-space:pr
 .horizon #offline{max-width:165px}
 #snapshot{position:fixed;right:147px;bottom:14px;border-radius:20px;padding:7px 13px;background:#102940b3}
 #returnPhoto{position:fixed;right:15px;bottom:14px;border-radius:20px;padding:7px 13px;background:#102940b3}
-#portraitLens{position:fixed;left:14px;bottom:14px;border-radius:20px;padding:7px 13px;background:#102940d9;color:white}
-@media(max-width:390px){#portraitLens{bottom:58px}}
+#portraitLens,#portraitMood{position:fixed;left:14px;bottom:14px;border-radius:20px;padding:7px 13px;background:#102940d9;color:white}
+#portraitMood{left:135px;color:#ffe4ae}
+@media(max-width:540px){#portraitLens,#portraitMood{bottom:58px}}
 @keyframes arrive{from{opacity:0;transform:translateY(8px)}}
 @media(prefers-reduced-motion:reduce){.horizon article{animation:none}}
 @media(pointer:coarse){.horizon #hitBtn{bottom:calc(5% + 111px)}.horizon #squad{bottom:calc(5% + 99px)}}
@@ -816,11 +817,14 @@ function hero(id,palette=roster[id]){
 const dye=(a,b,f)=>new T.Color(a).lerp(new T.Color(b),f);
 // The material keeps Lambert's world light and shadows. An extra scalar
 // marks skin and hair within each joint, avoiding separate material passes.
-const silk=mat.clone();
+const silk=mat.clone(),pupilOffset={value:new T.Vector2()};
 silk.onBeforeCompile=shader=>{
- shader.vertexShader='attribute float finish; varying float vFinish; varying vec2 vDetail;\n'+shader.vertexShader
+ shader.uniforms.pupilOffset=pupilOffset;
+ shader.vertexShader='attribute float finish; uniform vec2 pupilOffset; varying float vFinish; varying vec2 vDetail;\n'+shader.vertexShader
   .replace('#include <begin_vertex>','#include <begin_vertex>\nvFinish=finish;')
-  .replace('#include <morphtarget_vertex>','#include <morphtarget_vertex>\nvDetail=transformed.xy;');
+  .replace('#include <morphtarget_vertex>',`#include <morphtarget_vertex>
+   vDetail=transformed.xy;
+   if(finish==3.)vDetail-=pupilOffset;`);
  shader.fragmentShader='varying float vFinish; varying vec2 vDetail;\n'+shader.fragmentShader.replace('#include <output_fragment>',`
   vec3 V=normalize(vViewPosition),N=normalize(normal);
   vec3 L=normalize(vec3(-.44,.63,.55));
@@ -839,38 +843,48 @@ silk.onBeforeCompile=shader=>{
   float glint=pow(max(0.,dot(N,normalize(L+V))),32.);
   outgoingLight+=(.017+.43*goldMask+.04*hair)*smoothstep(.21,.28,glint)*vec3(1.,.84,.58);
   float edge=smoothstep(.67,.95,1.-facing);
-  outgoingLight+=edge*mix(vec3(.035,.051,.09),vec3(.43,.31,.20),band)*(.58+hair);
+  outgoingLight+=edge*mix(vec3(.035,.051,.09),vec3(.43,.31,.20),band)*(.58+.58*hair);
+  if(skin>.5){
+   // Keep the planes around the nose soft and the chin in warm shade.
+   float under=smoothstep(-.75,.1,N.y);
+   vec3 fill=base*mix(vec3(.87,.64,.63),vec3(1.03,.98,.97),under);
+   float plane=smoothstep(.16,.39,side+.21);
+   outgoingLight=mix(outgoingLight,fill,.49);
+   outgoingLight*=mix(vec3(1.,.89,.88),vec3(1.),plane);
+   vec2 nose=(vDetail-vec2(-.002,-.063))*vec2(220.,420.);
+   outgoingLight+=vec3(.135,.095,.092)*(1.-smoothstep(.52,1.43,length(nose)));
+  }
   if(hair>.5){
    // A broken arc of reflected light follows the locks across the fringe.
    float x=vDetail.x;
    float h=vDetail.y+.71*x*x+.004*sin(84.*x)+.0025*sin(x*128.);
    float glimmer=smoothstep(.134,.139,h)*(1.-smoothstep(.144,.15,h));
    float gaps=smoothstep(-.5,.55,sin(92.*x)+.6*cos(153.*x));
-   outgoingLight+=vec3(1.,.84,.79)*glimmer*gaps*(.055+.12*band);
+   outgoingLight+=vec3(1.,.84,.79)*glimmer*gaps*(.038+.092*band);
   }
   // The iris stays round while the moving upper lid masks it. Sample the
   // deformed position, so catchlights disappear behind the lashes too.
   if(vFinish>2.5){
-   vec2 p=(vec2(abs(vDetail.x),vDetail.y)-vec2(.074,.005))/vec2(.033,.04);
-   float r=length(p);
-   float ang=atan(p.y,p.x);
-   float spokes=(.072*cos(27.*ang)+.044*sin(42.*ang))*smoothstep(.4,.78,r);
-   vec3 sclera=mix(vec3(1.,.955,.93),vec3(.35,.27,.43),smoothstep(-.06,.75,p.y));
-   vec3 nightInk=vec3(.032,.013,.056);
-   vec3 iris=mix(nightInk,base*1.22,smoothstep(.02,1.1,.6-p.y+spokes));
-   iris=mix(iris,mix(base,vec3(1.,.91,.62),.58),smoothstep(.19,.95,-p.y+spokes));
-   iris+=base*.42*smoothstep(.5,.7,r)*(1.-smoothstep(.73,.88,r))*smoothstep(-.05,.52,-p.y);
-   iris=mix(iris,nightInk,smoothstep(.79,1.,r));
-   float pupil=length((p-vec2(0.,.06))*vec2(1.31,1.));
-   iris=mix(vec3(.014,.006,.03),iris,smoothstep(.475,.544,pupil));
+   vec2 p=(vec2(abs(vDetail.x),vDetail.y)-vec2(.076,.003))/vec2(.029,.032);
+   float r=length(p),ang=atan(p.y,p.x);
+   float rays=(.043*cos(21.*ang)+.021*sin(34.*ang))*smoothstep(.39,.78,r);
+   vec3 paper=mix(vec3(1.,.97,.95),vec3(.39,.32,.49),smoothstep(-.1,.81,p.y));
+   vec3 dark=vec3(.03,.013,.048);
+   float depth=smoothstep(-.11,1.1,.55-p.y+rays);
+   vec3 iris=mix(dark,mix(base*1.26,vec3(.98,.74,.41),.046),depth);
+   iris+=mix(base,vec3(.97,.88,.69),.39)*smoothstep(.45,.67,r)*(1.-smoothstep(.68,.89,r))*smoothstep(.12,.68,-p.y);
+   iris=mix(iris,dark,smoothstep(.74,.98,r));
+   iris=mix(iris,dark,smoothstep(.09,.54,p.y)*.74);
+   float pupil=length((p-vec2(0.,.04))*vec2(1.19,1.));
+   iris=mix(dark*.52,iris,smoothstep(.376,.448,pupil));
    vec2 q=vec2(p.x*sign(vDetail.x),p.y);
-   vec2 spark=abs(q-vec2(.36,-.39));
-   float shine=1.-smoothstep(.38,.42,sqrt(spark.x)+sqrt(spark.y));
-   shine+=1.-smoothstep(.133,.178,length((q+vec2(.39,-.39))*vec2(.86,1.)));
-   shine+=1.-smoothstep(.053,.079,length(q+vec2(.65,-.13)));
-   shine+=1.-smoothstep(.052,.097,length(q-vec2(.11,-.61)));
-   vec3 eye=mix(iris,sclera,smoothstep(.968,1.014,r));
-   outgoingLight=mix(eye*(.84+.16*band),vec3(1.,.97,.90),clamp(shine,0.,1.));
+   vec2 jewel=abs(q-vec2(-.13,-.435));
+   float shine=.76*(1.-smoothstep(.33,.435,sqrt(jewel.x)+sqrt(jewel.y)));
+   shine+=1.-smoothstep(.14,.192,length(q+vec2(.415,-.29)));
+   shine+=1.-smoothstep(.043,.075,length(q+vec2(.63,.033)));
+   shine+=.83*(1.-smoothstep(.052,.106,length(q-vec2(.435,-.39))));
+   vec3 eye=mix(iris,paper,smoothstep(.97,1.025,r));
+   outgoingLight=mix(eye*(.82+.17*band),vec3(1.,.99,.96),clamp(shine,0.,1.));
   }
   #include <output_fragment>`)
 };
@@ -879,7 +893,7 @@ silk.onBeforeCompile=shader=>{
 const ink=new T.MeshBasicMaterial({color:0x341d36,side:T.BackSide});
 ink.onBeforeCompile=s=>{
  s.vertexShader='attribute float finish;\n'+s.vertexShader.replace('#include <project_vertex>',`
-  transformed+=normal*(finish == 1.0 ? .0011 : .0026);
+  transformed+=normal*(finish == 1.0 ? .00084 : (finish == 2.0 ? .00152 : .00195));
   #include <project_vertex>
   gl_Position.z+=.000035*gl_Position.w;
  `)
@@ -897,11 +911,11 @@ class Atelier extends Craft{
  constructor(){super();this.surfaces=[];this.finishes=[]}
  finish(type){this.finishes.push([this.pos.length/3,type])}
  // Each row follows a transverse contour. Rows run down the body.
- grid(n,m,sample,wrap=true,target=null){
+ grid(n,m,sample,wrap=true,expressions=null){
   const positions=[],colors=[],indices=[],deformed=[];
   for(let j=0;j<=m;j++)for(let i=0;i<=n;i++){
    const [x,y,z,tint,pose]=sample(i/n,j/m);
-   if(target)deformed.push(...pose);
+   if(expressions)deformed.push(pose);
    positions.push(x,y,z);
    const c=new T.Color(tint);colors.push(c.r,c.g,c.b);
    if(i<n&&j<m){
@@ -919,7 +933,10 @@ class Atelier extends Craft{
   const offset=this.pos.length,ns=new Float32Array(indices.length*3);
   for(let i=0;i<indices.length;i++){
    const a=indices[i]*3;
-   if(target)target.push(deformed[a],deformed[a+1],deformed[a+2]);
+   if(expressions){
+    const row=deformed[indices[i]];
+    for(let j=0;j<expressions.length;j++)expressions[j].push(0,row[j*2]-positions[a+1],row[j*2+1]-positions[a+2])
+   }
    this.pos.push(positions[a],positions[a+1],positions[a+2]);this.col.push(colors[a],colors[a+1],colors[a+2]);
    ns[i*3]=normals[a];ns[i*3+1]=normals[a+1];ns[i*3+2]=normals[a+2]
   }
@@ -949,10 +966,10 @@ class Atelier extends Craft{
   this.grid(n,(rows.length-1)*3,(u,t)=>{
    const p=spline.getPoint(t),s=sizes.getPoint(t),a=u*turn;
    const w=Math.max(.0003,s.x)*sin(a),d=Math.max(.0003,s.y)*cos(a);
-   const ridge=.13*cos(a*3.)+.09*cos(a);
+   const ridge=.148*cos(a*3.)+.063*cos(a)+.055*sin(a*7+t*4);
    const band=.38*Math.exp(-(((t-.295+.019*cos(3*a))/.038)**2));
    return [p.x+cos(angle)*w+sin(angle)*d,p.y,p.z-sin(angle)*w+cos(angle)*d,
-    dye(base,tip,clamp(.39+.24*cos(t*5-.9)+ridge+band+.19*t*t,.035,1))]
+    dye(base,tip,clamp(.293+.21*cos(t*5-.98)+ridge+band+.28*t*t,.035,1))]
   })
  }
  seam(c,r,points){
@@ -967,20 +984,22 @@ const faceskin=0xffdec9,lace=0xfff4df,brass=0xffce74,soot=0x272036;
 // the cheekbones. The same interpolator places the makeup on the skin.
 const profiles=[
  // jaw width, chin length, lid angle, openness, brow angle, iris, smile
- [.93,1.02,.007,.030,.005,0xdc402a,.008],
- [.96,1.04,-.006,.032,.009,0x2e8fee,.004],
- [.91,1.055,.013,.028,-.003,0x049682,.009],
- [1.04,.96,.003,.034,.014,0xd17216,.012],
- [.91,1.075,.009,.023,-.005,0x8862d6,.001]
+ [.98,1,.005,.026,.002,0xe35237,.0036],
+ [1,.99,-.002,.027,.004,0x329de5,.0022],
+ [.955,1.02,.007,.024,-.002,0x00957d,.004],
+ [1.04,.962,.003,.028,.005,0xd57926,.0055],
+ [.949,1.045,.007,.022,-.004,0x8862d6,.0007]
 ];
 function contour(width,length){
  const jaw=[
   [.221,.001,.001,-.014],[.195,.097,.104,-.014],[.156,.153,.148,-.009],
-  [.108,.178,.169,-.006],[.052,.186,.179,-.003],[.001,.185,.177,.003],
-  [-.036,.177,.166,.01],[-.057,.171,.158,.013],[-.071,.166,.151,.017],
-  [-.078,.162,.147,.02],[-.089,.155,.141,.024],[-.103,.145,.131,.032],
-  [-.117,.132,.12,.04],[-.135,.111,.104,.049],[-.154,.084,.081,.066],
-  [-.169,.057,.052,.086],[-.18,.031,.027,.103],[-.184,.001,.001,.111]
+  [.108,.178,.169,-.006],[.052,.186,.179,-.003],[.022,.185,.176,.002],
+  [.001,.183,.172,.004],[-.022,.181,.168,.008],[-.038,.179,.165,.011],
+  [-.052,.174,.161,.014],[-.062,.17,.157,.017],[-.068,.167,.155,.018],
+  [-.074,.163,.152,.02],[-.082,.1571,.148,.022],[-.091,.1514,.144,.025],
+  [-.102,.1437,.139,.03],[-.11,.136,.134,.034],[-.122,.1236,.126,.039],
+  [-.134,.1083,.112,.048],[-.145,.091,.095,.063],[-.155,.0718,.074,.082],
+  [-.163,.055,.052,.101],[-.17,.036,.034,.115],[-.174,.02,.02,.124],[-.176,.001,.001,.137]
  ];
  return jaw.map(([y,w,d,z])=>{
   const f=clamp((-y-.045)/.11,0,1);
@@ -992,85 +1011,128 @@ function cheek(jaw,x,y){
  const f=clamp((y-a[0])/(b[0]-a[0]),0,1),at=k=>a[k]+(b[k]-a[k])*f;
  return at(3)+at(2)*Math.sqrt(Math.max(.001,1-(x/at(1))**2))
 }
-function sculptFace(k,head,deep,tone,id){
+function sculptFace(k,head,deep,tone,id,civilian){
  const [width,length,slant,aperture,browAngle,iris,smile]=profiles[id];
  const jaw=contour(width,length),surface=(x,y)=>cheek(jaw,x,y);
- const skin=[0xffe2cf,0xffebe4,0xffdcc3,0xffd3af,0xffe6d5][id];
- k.grid(96,jaw.length-1,(u,v)=>{
-  const [y,w,d,z]=jaw[Math.round(v*(jaw.length-1))],a=u*turn;
-  const nose=Math.exp(-((sin(a)*12)**2)-(((y+.069)*48)**2))*Math.max(0,cos(a));
-  const flush=Math.exp(-(((Math.abs(sin(a))-.59)*4.9)**2)-(((y+.066)*33)**2));
-  const shadow=clamp((y+.014+.013*cos(7*a))*9,0,1)*Math.max(0,cos(a));
-  return [w*sin(a),y,z+d*cos(a)+.014*nose,dye(skin,0xf37771,flush*.47+.044*v+.44*shadow+.28*nose)]
+ const skin=[0xffe5d5,0xffeee9,0xffdecb,0xffd7bb,0xffe7df][id];
+ // Bake the shadow from this hairstyle, following each individual tip.
+ const shade=new T.Color(0xc67278);
+ const bangs=fringes[id].map(row=>row.map(m=>m*.001));
+ k.grid(120,jaw.length-1,(u,v)=>{
+  const [y,w,d,z]=jaw[Math.round(v*(jaw.length-1))],a=u*turn,x=w*sin(a);
+  const front=Math.max(0,cos(a));
+  const bridge=Math.exp(-((x/.017)**2)-(((y+.046)/.041)**2));
+  const tip=Math.exp(-((x/.014)**2)-(((y+.067)/.012)**2));
+  const blush=Math.exp(-(((Math.abs(x)-.101)/.044)**2)-(((y+.057)/.027)**2));
+  const under=Math.exp(-((x/.012)**2)-(((y+.075)/.006)**2));
+  let fringe=0;
+  if(front>.16&&y>-.124)for(const [tip,bottom,w,sweep] of bangs){
+   const h=y-bottom+.021;
+   const u=clamp(h/.079,0,1);
+   const edge=w*(.081+.92*u)-Math.abs(x-tip-.004-sweep*u*.38);
+   fringe=Math.max(fringe,clamp((edge+.008)*68,0,1)*clamp(h*102,0,1))
+  }
+  const lid=Math.exp(-(((Math.abs(x)-.08)/.052)**2)-(((y-.017)/.016)**2));
+  const chin=clamp((-y-.14)*10,0,.22);
+  const tint=dye(skin,0xf57576,front*(blush*.38+.052*tip+.065*under+.35*lid)+chin);
+  tint.lerp(shade,.31*fringe+.17*(1-front));
+  return [x,y,z+d*cos(a)+(.0065*bridge+.011*tip)*front,tint]
  });
- k.rod(0xdd876d,[-.005,-.074,.181],[.003,-.077,.181],.0017,.0004,7);
+ k.finish(1);
  for(const d of [-1,1]){
   k.ball(skin,d*.173,-.043,-.006,.029,.051,.022,2,-.28*d);
   k.ball(0xe4947b,d*.183,-.045,.008,.016,.034,.013,1);
   k.rod(brass,[d*.189,-.079,.012],[d*.204,-.122,.012],.005);
   k.ball(brass,d*.191,-.078,.012,.011,.011,.011,1);
   k.ball(tone,d*.204,-.138,.012,.012,.026,.012,1);
-  // Taper brows to a fine point instead of drawing a constant-width rod.
-  k.grid(18,2,(u,v)=>{
-   const t=d>0?u:1-u,x=d*(.035+.094*t);
-   const y=.047+.008*sin(t*pi)+browAngle*(.5-t)+(.5-v)*(.009-.008*t);
-   return [x,y,surface(x,y)+.002,dye(deep,soot,.42)]
-  },false);
   if(id===3){
    for(const [x,y] of [[.075,-.064],[.101,-.068],[.087,-.073],[.114,-.061],[.055,-.061]]){
-    k.ball(0xc5805e,d*x,y,surface(x,y)+.001,.0019,.0018,.0014,1)
+    k.ball(0xce8b6f,d*x,y,surface(x,y)+.001,.0017,.0014,.0014,1)
    }
-  }else if(id!==4)for(let j=0;j<3;j++){
-   const x=d*(.106+.007*j),y=-.064+.002*j;
-   k.rod(0xe79581,[x,y,surface(x,y)+.001],[x+d*.003,y+.007,surface(x+.003*d,y+.007)+.001],.0008)
   }
  }
  if(id===4)k.ball(0x753c4b,.109,-.058,surface(.109,-.058)+.001,.0021,.002,.0015,1);
- const mouthY=-.105*length;
- k.grid(24,3,(u,v)=>{
-  const t=2*u-1,x=t*[.029,.024,.031,.032,.026][id];
-  const y=mouthY+smile*t*t+(id===2?.003*t:.0006*sin(t*4))+
-   (.5-v)*(.0004+(.0036+(id===3?.003:0))*Math.pow(1-t*t,.48));
-  return [x,y,surface(x,y)+.002,v===1?0xe98572:0x873944]
- },false);
- k.finish(1);k.bake(head);
+ k.finish(0);k.bake(head);
  const eyes=group(head,0,-.014);eyes.name='eyelids';
- // Store the closed lid at build time. Its arch is independent of the
- // open eye so the upper lash keeps its full thickness during blinks.
- const closed=[];
+ // All expressions share a single surface batch. Interpolate the arch
+ // and corners on the face, so the liner never floats off in profile.
+ const closed=[],ease=[],focus=[],smilePose=[],laugh=[];
+ const patch=(n,m,draw)=>{
+  k.grid(n,m,(u,v)=>{
+   const [x,y,depth,tint,shut=y,relax=y,alert=y,grin=y,joy=y]=draw(u,v);
+   const at=h=>surface(x,h-.014)+depth;
+   return [x,y,at(y),tint,[shut,at(shut),relax,at(relax),alert,at(alert),grin,at(grin),joy,at(joy)]]
+  },false,[closed,ease,focus,smilePose,laugh]);
+ };
+ // The mouth and brow pose has its own weight. A blink must not
+ // repeatedly pull a smiling face back to a neutral expression.
+ const mouth=-.091*length;
+ patch(32,8,(u,v)=>{
+  const t=2*u-1,edge=t*t,x=t*[.028,.024,.03,.028,.027][id];
+  const stroke=(.5-v)*(.00016+.0029*Math.pow(1-edge,.43));
+  const y=mouth-.0014*edge+.00064*sin(t*4)+stroke;
+  const tint=v>.62?dye(0xd86569,skin,v===1?.52:.13):dye(0x8d3348,skin,v===0?.17:.01);
+  const grin=y+(.005+smile)*edge+.00092*t-.002+stroke*(1-edge)*.47;
+  const joy=y+(.007-.024*v)*Math.pow(1-edge,.63);
+  return [x,y,.0017,tint,y,y,y,grin,joy]
+ });
+ patch(16,2,(u,v)=>{
+  const t=2*u-1,y=mouth-.007-.002*(1-t*t)*v+.001*t*t;
+  return [t*.012,y,.00135,dye(0xf09386,skin,.69+.31*t*t),y,y,y,y,y-.017]
+ });
  for(const d of [-1,1]){
-  const ridge=t=>Math.pow(Math.max(0,sin(pi*t)),id===4?.71:.58);
-  const span=id===3?.102:.109;
-  const arc=(t,v)=>slant*(t-.5)+.004+ridge(t)*aperture*(.9-v*1.85+.09*(t-.5));
-  const layer=(rows,draw)=>{
-   k.grid(36,rows,(u,v)=>{
-    const t=d>0?u:1-u,[x,y,z,c,offset]=draw(t,v);
-    const yy=slant*(t-.5)-.017*ridge(t)+offset;
-    return [x,y,surface(x,y-.014)+z,c,[x,yy,surface(x,yy-.014)+z]]
-   },false,closed)
+  const side=t=>d>0?t:1-t;
+  patch(24,3,(u,v)=>{
+   const t=side(u),x=d*(.034+.091*t);
+   const y=.048+.008*sin(t*pi)+browAngle*(.5-t)+(.5-v)*(.0004+.0066*(1-t)*Math.pow(sin(pi*t),.25));
+   const alert=y-.014*(1-t)+.001;
+   return [x,alert,.002,dye(deep,soot,.27),alert,alert,alert,y+.004+.003*d*(1-t),alert+.004*sin(t*pi)]
+  });
+  k.finish(0);
+  const arch=t=>Math.pow(Math.max(0,sin(pi*t)),.68);
+  const span=id===3?.094:.092,point=t=>d*(.0318+span*t);
+  const corner=t=>slant*(t-.5)+.001;
+  const arc=(t,v)=>corner(t)+arch(t)*aperture*(.957-1.8*v+.138*(t-.5));
+  // Keep the same iris under the moving lids. In a smile the lower
+  // eyelid rises. In combat the inner corner of the upper lid drops.
+  const pose=(t,v,y,dy=0)=>{
+   const h=arch(t);
+   return [corner(t)-.008*h+dy,y+h*(.0067*v-.001),y-.012*h*(1-v)*(1.07-t),y,corner(t)+.013*h+dy]
   };
-  const point=t=>d*(.024+span*t);
-  layer(10,(t,v)=>[point(t),arc(t,v),.0035+.002*ridge(t)*sin(pi*v),iris,0]);
-  k.finish(3);
-  layer(2,(t,v)=>{
-   const w=(.001+.011*ridge(t)*(.51+.82*t))*(1-v);
-   return [point(t),arc(t,0)+w,.007,v===0?0x472034:0x211426,w]
+  patch(32,10,(u,v)=>{
+   const t=side(u),y=arc(t,v);
+   return [point(t),y,.0027+.0019*arch(t)*sin(pi*v),iris,...pose(t,v,y)]
   });
-  layer(2,(t,v)=>{
-   const w=-v*.0029*ridge(t);
-   return [point(t),arc(t,1)+w,.005,dye(0xb86a65,soot,t*t),w]
+  k.finish(civilian?4:3);
+  patch(36,3,(u,v)=>{
+   const t=side(u),w=(.00055+.0091*arch(t)*(.46+t))*(1-v),y=arc(t,0)+w;
+   return [point(t),y,.0051,v===0?0x572237:0x281828,...pose(t,0,y,w)]
   });
-  for(const n of [0,1]){
-   layer(1,(t,v)=>{
-    const a=.79+.09*n,x=d*(.024+span*a+.037*t);
-    const w=(1-t)*(.009-.01*v)+t*(.009-.007*n);
-    return [x,arc(a,0)+w,.008,soot,w-.017*(ridge(a)-ridge(t))]
+  patch(32,2,(u,v)=>{
+   const t=side(u),w=-v*(.00047+.0015*t*t)*arch(t),y=arc(t,1)+w;
+   return [point(t),y,.0045,dye(0xd98981,soot,t*t*t),...pose(t,1,y,w)]
+  });
+  // The outer lash curls up to a fine point. Its root closes with
+  // the upper lid and the fine crease above disappears on a blink.
+  for(const j of [0,1]){
+   patch(10,2,(u,v)=>{
+    const f=side(u),t=.782+.114*j+.173*f;
+    const x=point(t)+d*f*(.1-j*.021)*.09;
+    const w=(1-f)*(.0075-.0095*v)+f*(.005-.003*j);
+    const y=arc(clamp(t,0,1),0)*(1-f)+(.021-j*.012)*f+w*.67;
+    return [x,y,.0063,0x2e172b,...pose(Math.min(t,1),0,y,w)]
    })
   }
+  patch(18,2,(u,v)=>{
+   const f=side(u),t=.13+.6*f,w=.011+.002*f-.00125*sin(f*pi)*v,y=arc(t,0)+w;
+   return [point(t),y,.003,dye(skin,0xae5c58,.5*sin(pi*f)),corner(t)-.008*arch(t),y,y-.012*arch(t)*(1.07-t),y,corner(t)+.013*arch(t)]
+  });
   k.finish(0)
  }
  const mesh=k.bake(eyes);
- mesh.geometry.morphAttributes.position=[new T.Float32BufferAttribute(closed,3)];
+ mesh.geometry.morphAttributes.position=[closed,ease,focus,smilePose,laugh].map(a=>new T.Float32BufferAttribute(a,3));
+ // Relative offsets let the mouth keep its pose throughout a blink.
+ mesh.geometry.morphTargetsRelative=true;
  mesh.updateMorphTargets();return mesh
 }
 // Locks descend from a part to the fringe line. Each entry specifies
@@ -1078,8 +1140,8 @@ function sculptFace(k,head,deep,tone,id){
 const fringes=[
  // Fire: split flame, crossing the brow at the centre.
  [[-184,-95,34,14,2],[-148,-22,48,18,4],[-118,31,37,3,5],[-56,57,35,-27,4],
-  [13,6,56,-58,17],[67,41,46,-51,9],[117,21,44,-36,6],[153,-61,41,-18,6],
-  [-26,21,19,-54,29],[145,-7,20,-13,26]],
+  [12,16,52,-62,13],[68,39,43,-47,7],[117,21,44,-36,6],[153,-61,41,-18,6],
+  [-29,29,14,-51,21],[145,-7,20,-13,26]],
  // Water: a rounded, nearly straight fringe and two long sidelocks.
  [[-177,-173,29,3,6],[-147,-43,36,-7,8],[-115,41,34,-12,11],[-71,38,39,-12,12],
   [-38,35,35,-6,15],[0,22,37,4,14],[44,39,37,8,9],[82,41,34,8,12],
@@ -1148,10 +1210,14 @@ function hairStyle(k,head,id,hair,deep,tone,coat){
     [d*([.185,.237,.275,.175,.232][id]+.012*j),-drop,.14-.076*j,.001,.001]],d*.85)
   }
   k.strand(low,hair,[[d*.108,.192,.046,.039,.035],[d*.165,.121,.109,.052,.041],
-   [d*.18,.018,.09,.044,.041],[d*.167,-.093,.106,.026,.028],
-   [d*(long?.17:.139),long?-.276:-.165,.143,.001,.001]],d*.81);
+   [d*.18,.018,.093,.042,.041],[d*.157,-.083,.116,.026,.025],
+   [d*(long?.153:.125),long?-.268:-.167,.15,.001,.001]],d*.81);
   k.strand(low,shine,[[d*.167,.156,.07,.032,.02],[d*.191,.073,.084,.024,.022],
    [d*.19,-.04,.114,.022,.015],[d*.203,-.107,.148,.001,.001]],d*.76);
+  // Wisps at the cheek frame the face without covering the eyelids.
+  k.strand(low,hair,[[d*.147,.126,.117,.013,.013],
+   [d*.147,.015,.145,.016,.01],[d*.142,-.062,.134,.009,.005],
+   [d*(.138+.007*d),-.116-.016*d,.127,.0005,.0005]],d*.68,8);
   for(let i=0;i<5;i++){
    const a=d*(1.48+i*.353),p=(y,r,w,l)=>[sin(a)*r,y,cos(a)*r-.024,w,l];
    k.strand(low,i%2?hair:shine,[[.04*d,.247,-.024,.029,.008],p(.166,.156,.079,.043),
@@ -1469,7 +1535,9 @@ function streamers(k,group,id,deep,coat,tone){
 function tunic(k,torso,id,coat,deep,tone,civilian){
  const linen=id===1||id===4?0xe6f4fb:lace;
  const base=dye(soot,deep,.48);
- k.loft(faceskin,[[.79,.069,.068],[.618,.084,.075]],18);
+ // Taper from the nape into the collar, shading the cut under the jaw.
+ k.loft((a,v)=>dye(0xc27972,faceskin,.21+.69*v+.08*cos(a)),[
+  [.832,.068,.071,0,-.006],[.759,.057,.061],[.705,.058,.061],[.624,.085,.076]],24);
  k.loft(base,[[.245,.141,.105],[.04,.19,.14],[-.064,.163,.108]]);
  k.loft(id===0||id===4?base:linen,[[.661,.086,.079],[.613,.198,.126],[.544,.227,.14],[.405,.206,.143],[.26,.168,.12],[.144,.179,.134]],28);
  // A continuous double-breasted coat with a bound, fluted edge.
@@ -1808,28 +1876,29 @@ function tideBlade(k,tone,deep,id){
 }
 function adventurer(id,palette=roster[id],civilian=false){
  const [name,el,tone,coat,hair,deep]=palette,k=new Atelier();
- const root=group(scene),torso=group(root,0,1.01),head=group(torso,0,.914);
+ const root=group(scene),torso=group(root,0,1.01),head=group(torso,0,.906,.008);
  // Preserve total height and the combat pivot while raising the hips.
  const frame=[.886,.872,.908,.927,.943][id];
- torso.scale.set(frame,.94,.927);
- head.scale.set(.933/frame,1.046,1.04);
- const eyes=sculptFace(k,head,deep,tone,id);
+ torso.scale.set(frame*.95,.94,.904);
+ head.scale.set(.895/frame,.941,.973);
+ const eyes=sculptFace(k,head,deep,tone,id,civilian);
  const {tail,locks}=hairStyle(k,head,id,hair,deep,tone,coat),{pennant,jacket}=tunic(k,torso,id,coat,deep,tone,civilian);
  const legs=[],arms=[],knees=[],elbows=[];
  head.name='head';
  for(const d of [-1,1]){
   const leg=group(root,.096*d,1),knee=group(leg,0,-.45);
-  leg.scale.set(.903,1.058,.93);
+  leg.scale.set(.846,1.058,.881);
   trailBoots(k,leg,knee,d,deep,coat);
   const arm=group(torso,.218*d,.542),elbow=group(arm,0,-.305);
-  arm.scale.set(.928,1.092,.92);
+  arm.scale.set(.882,1.089,.862);
   fieldSleeve(k,arm,elbow,d,deep,coat,tone,id);
   if(!civilian&&d===1)tideBlade(k,tone,deep,id);
   k.bake(elbow);arm.name='arm'+d;
   legs.push(leg);knees.push(knee);arms.push(arm);elbows.push(elbow)
  }
  costume(root,silk,.65);if(!civilian)inkEdges(root);root.visible=false;
- const h={root,torso,legs,arms,head,tail,locks,eyes,pennant,jacket,knees,elbows,name,el,tone,id,hp:100,e:0,q:0,attack:0};
+ const look={x:0,y:0,yaw:0,pitch:.048,focus:0,smile:.27,joy:0};
+ const h={root,torso,legs,arms,head,tail,locks,eyes,pennant,jacket,knees,elbows,name,el,tone,id,look,hp:100,e:0,q:0,attack:0};
  adventurePose(h,0,0,0,false,0,0);
  return h
 }
@@ -1842,9 +1911,69 @@ function resident(id,palette){
  }
  const root=residents.get(id).clone();
  root.visible=true;
- return {root,head:root.getObjectByName('head'),arms:[root.getObjectByName('arm-1')]}
+ const lids=root.getObjectByName('eyelids').children[0].morphTargetInfluences;
+ return {root,head:root.getObjectByName('head'),lids,arms:[root.getObjectByName('arm-1')]}
 }
-
+// Shift the eyes first, then let the head follow within a comfortable
+// arc. All angles are local to the actor. The body stays under player
+// control, and the camera can orbit out of view for a clean profile.
+function attention(h,t,dt,target=null,height=0,portrait=false,mood='自然'){
+ const still=quiet(),battle=!!s.fight;
+ const a=h.look,id=h.id,phase=(t+.81*id)%10.7;
+ const glance=still?0:(phase>1.69&&phase<2.87?1:phase>6.23&&phase<7.19?-.82:0);
+ let yaw=[-.097,.084,-.127,.065,-.064][id]+glance*.276;
+ let pitch=.045+glance*.067;
+ let interest=0;
+ if(target){
+  const x=target.x-h.root.position.x,z=target.z-h.root.position.z;
+  const distance=Math.hypot(x,z),off=Math.atan2(x,z)-h.root.rotation.y;
+  const turn=Math.atan2(sin(off),cos(off));
+  const angle=Math.atan2(h.root.position.y+1.91-target.y-height,distance);
+  const limit=portrait?.87:1.28;
+  const f=clamp((limit-Math.abs(turn))/.45,0,1);
+  interest=f*f*(3-2*f)*clamp((distance-.15)*4,0,1);
+  yaw+=(turn-yaw)*interest;
+  pitch+=(clamp(angle,-.28,.42)-pitch)*interest;
+ }
+ if(portrait&&mood==='自然'){
+  yaw+=glance*.146*interest;
+  pitch+=glance*.06*interest
+ }
+ if(mood==='远望'){yaw=-.46;pitch=-.098}
+ const speed=clamp(game.run,0,1),rate=1-Math.exp(-dt*6.5);
+ const weight=1-.88*speed;
+ const toYaw=clamp(yaw*.62,-.48,.48)*weight;
+ const toPitch=clamp(pitch*.65+.022,-.15,.235)*weight;
+ a.yaw+=(toYaw-a.yaw)*rate;a.pitch+=(toPitch-a.pitch)*rate;
+ const focus=mood==='专注'?1:mood!=='自然'?0:battle?.64:.27*speed;
+ a.focus+=(focus-a.focus)*rate;
+ const grin=clamp((phase-2.7)*1.2,0,1)*clamp((5.5-phase)*1.2,0,1);
+ const smile=portrait?.59+.27*grin:interest>.15?.72:.15+.55*grin;
+ a.smile+=(smile*weight-a.smile)*rate;
+ const joy=mood==='欢笑'?1:0;
+ a.joy+=(joy-a.joy)*(1-Math.exp(-dt*22));
+ if(Math.abs(a.joy-joy)<.009)a.joy=joy;
+ const flick=1-Math.exp(-dt*28);
+ if(portrait&&mood==='自然')yaw+=glance*.058;
+ a.x+=(clamp((yaw*weight-a.yaw)*.043,-.0095,.0095)-a.x)*flick;
+ a.y+=(clamp((a.pitch-pitch*weight)*.032,-.0065,.0046)-a.y)*flick;
+ pupilOffset.value.set(a.x,a.y)
+}
+function blinkAt(t){
+ const age=t%10.7;
+ const delta=Math.min(Math.abs(age-1.57),Math.abs(age-5.48),Math.abs(age-5.823),Math.abs(age-9.02));
+ const lid=1-clamp((delta-.017)*10.8,0,1);
+ return lid*lid*(3-2*lid)
+}
+function expression(h,t,cast,shutter=false){
+ const face=h.eyes.morphTargetInfluences,blink=shutter?0:blinkAt(t+.81*h.id);
+ const focused=clamp(h.look.focus+.42*cast,0,1),joy=h.look.joy;
+ face[0]=(1-joy)*blink;
+ face[1]=(1-joy)*(1-blink)*(1-focused)*h.look.smile;
+ face[2]=(1-joy)*(1-blink)*focused;
+ face[3]=joy+(1-joy)*(1-focused)*(.43+.56*h.look.smile);
+ face[4]=joy
+}
 function adventurePose(h,t,phase,speed,special,land,cast){
  const run=clamp(speed,0,1.18),breath=sin(t*3),step=sin(phase);
  const dip=clamp(land*.45,0,.126);
@@ -1852,24 +1981,25 @@ function adventurePose(h,t,phase,speed,special,land,cast){
  h.torso.position.y=hip+.01+.009*breath;
  const idle=special?0:1-Math.min(1,run+cast);
  const lean=[-.061,.035,.079,-.035,.013][h.id]*idle;
- h.head.rotation.z=.017*sin(t*2.71)+lean;
+ h.head.rotation.z=.012*sin(t*2.03)+lean+h.look.joy*(h.id%2?.079:-.092);
+ h.head.rotation.x=h.look.pitch*idle+.009*breath-.078*run-.044*h.look.joy;
  h.torso.rotation.z=-lean*.54+run*step*.036;
  h.torso.position.x=idle*[.022,-.018,-.023,.021,.012][h.id];
- h.head.rotation.y=idle*([.179,-.13,.19,-.119,.113][h.id]+.053*sin(t*1.31));
- h.torso.rotation.y-=idle*[.284,-.21,.32,-.196,.17][h.id];
+ const twist=idle*[.243,-.187,.284,-.155,.169][h.id];
+ h.head.rotation.y=twist+h.look.yaw*idle+.013*sin(t*1.31)-.24*h.torso.rotation.y;
+ h.torso.rotation.y-=twist;
  h.jacket.morphTargetInfluences[0]=special?1:Math.min(1,run+.47*cast+dip*3);
  h.tail.rotation.x=.118+.05*sin(t*3.2)+run*.43;
  h.tail.rotation.z=.043*sin(t*2.4+.8)+.098*run*sin(phase-.56);
  h.locks.morphTargetInfluences[0]=.34*sin(t*2.4-.8)+run*.48*sin(phase-1.66)+.16*cast;
  h.pennant.rotation.x=.022+.042*sin(t*3.7)+run*.41;
  h.pennant.rotation.z=.088*sin(t*2.6)+.13*step*run;
- const blink=Math.abs((t+.7*h.id)%4.67-3);
- h.eyes.morphTargetInfluences[0]=Math.max(1-clamp((blink-.026)*12,0,1),cast*.16);
+ expression(h,t,cast);
  for(let i=0;i<2;i++){
   const d=i?1:-1,leg=h.legs[i],arm=h.arms[i],elbow=h.elbows[i];
   leg.position.y=hip;
-  leg.position.z=d*.048*idle;
-  leg.rotation.z=.102*d*idle;
+  leg.position.z=d*.075*idle;
+  leg.rotation.z=(i?.048:-.066)*idle;
   arm.rotation.y=d*idle*.118;
   if(special){
    h.knees[i].rotation.x=.47+.2*sin(t*7+d);
@@ -1879,13 +2009,13 @@ function adventurePose(h,t,phase,speed,special,land,cast){
   const lift=Math.max(0,d*cos(phase));
   const bend=.068+run*(.13+.91*lift*lift)+2.6*dip;
   leg.rotation.x=-d*step*run*.446-.53*bend;
-  leg.rotation.y=d*idle*(i?.119:.39);
+  leg.rotation.y=d*idle*(i?.116:.315);
   h.knees[i].rotation.x=bend;
   const relaxed=i?.07:[.16,.043,.19,.13,.048][h.id];
-  arm.rotation.z=d*(.27+.019*breath+.063*run+.61*cast*i+relaxed*idle);
+  arm.rotation.z=d*(.224+.014*breath+.112*run+.61*cast*i+relaxed*.67*idle);
   arm.rotation.x=.112+d*step*run*.52-1.67*cast*i+(i?.085:-.108)*idle;
   elbow.rotation.x=-.243-.474*run+.033*breath-.29*cast*i;
-  if(!i){arm.rotation.x+=idle*.23;elbow.rotation.x-=idle*relaxed*2.2}
+  if(!i){arm.rotation.x+=idle*.256;elbow.rotation.x-=idle*(.096+relaxed*2.2);elbow.rotation.z=.087*idle}
  }
 }
 
@@ -4364,10 +4494,28 @@ const frontier=horizon?(()=>{
   }
   return k.bake(scene)
  }
+ function islandExpressions(t){
+  for(const obj of actors.values()){
+   const actor=obj.userData.rig;
+   if(!actor)continue;
+   const d=dist(obj.position,pos);
+   const tick=t+obj.position.x*.87+obj.position.z*.34;
+   actor.lids[0]=blinkAt(Math.abs(tick));
+   actor.lids[1]=(1-actor.lids[0])*clamp((4-d)*.49,0,.72);
+   actor.lids[3]=.54+clamp((4-d)*.18,0,.36);
+   actor.head.rotation.z=.032*sin(tick*1.46);
+   actor.head.rotation.x=.021*sin(tick*1.82)-(d<4?.068:0)
+  }
+ }
  function motionPose(dt){
   const h=current,t=game.t;
   const shadow=h.root.children.find(o=>o.material===shade);shadow.position.y=.025+floorAt(pos.x,pos.z)-pos.y;
-  h.head.rotation.x=0;
+  islandExpressions(t);
+  const nearby=active&&actors.get(active.id),enemy=s.fight&&nearest();
+  const company=nearby?.userData.rig?nearby:null;
+  const target=photo?camera.position:enemy?enemy.root.position:company?.position;
+  const height=photo?0:enemy?(enemy.slime?.63:1.43):company?1.9*company.scale.y:0;
+  attention(h,t,dt,target,height,photo,open.lens?.mood);
   adventurePose(h,t,open.gait||0,game.run,flight||mode==='游泳'||mode==='攀爬',landing,Math.min(1,game.cast*5));
   const reach=Math.max(0,(open.touch||0)-s.time);
   if(reach>0){const f=sin(pi*reach/.43);h.torso.rotation.x+=f*.25;h.arms[1].rotation.x-=f*1.5}
@@ -4802,6 +4950,9 @@ const frontier=horizon?(()=>{
   button('探索图鉴',archive,false,'mission')
  }
  function capture(){
+  // Suppress a passing blink for the exported frame only. Deliberate
+  // closed-eye expressions remain intact and the next frame resumes.
+  if(open.lens)expression(current,game.t,Math.min(1,game.cast*5),true);
   render.render(indoor()||scene,camera);
   canvas.toBlob(blob=>{
    if(!blob)return;
@@ -4812,15 +4963,24 @@ const frontier=horizon?(()=>{
  function portraitDistance(){
   return clamp(.44/(Math.tan(camera.fov*pi/360)*Math.min(1,camera.aspect)),.96,2.05)
  }
+ const moods=['自然','欢笑','专注','远望'];
+ function nextMood(){
+  const lens=open.lens;
+  if(!lens)return;
+  lens.mood=moods[(moods.indexOf(lens.mood)+1)%moods.length];
+  text($('portraitMood'),'神态 · '+lens.mood)
+ }
  function togglePortrait(){
   if(open.lens){
    yaw=open.lens.yaw;tilt=open.lens.tilt;open.lens=null
   }else{
-   open.lens={yaw,tilt,zoom:portraitDistance()};
+   open.lens={yaw,tilt,zoom:portraitDistance(),mood:moods[0]};
    const diff=current.root.rotation.y-yaw;
    yaw+=Math.atan2(sin(diff),cos(diff));tilt=.055
   }
   const btn=$('portraitLens');
+  $('portraitMood').hidden=!open.lens;
+  if(open.lens)text($('portraitMood'),'神态 · '+open.lens.mood);
   text(btn,open.lens?'返回原视角':'角色特写');
   btn.setAttribute('aria-pressed',String(!!open.lens))
  }
@@ -4837,9 +4997,13 @@ const frontier=horizon?(()=>{
    };
    control('returnPhoto','退出拍照 · '+label('photo'),picture);
    control('snapshot','保存照片',capture);
-   if(!open.overlook&&!open.room)control('portraitLens','角色特写',togglePortrait).setAttribute('aria-pressed','false')
+   if(!open.overlook&&!open.room){
+    control('portraitLens','角色特写',togglePortrait).setAttribute('aria-pressed','false');
+    const mood=control('portraitMood','神态 · 自然',nextMood);
+    mood.setAttribute('aria-live','polite');mood.hidden=true
+   }
   }else{
-   for(const id of ['returnPhoto','snapshot','portraitLens'])$(id)?.remove()
+   for(const id of ['returnPhoto','snapshot','portraitLens','portraitMood'])$(id)?.remove()
   }
  }
  function market(){
@@ -4981,7 +5145,8 @@ const frontier=horizon?(()=>{
   game.run=velocity.length()/4;open.gait=(open.gait||0)+dt*velocity.length()*2.42;
   game.toast=Math.max(0,game.toast-dt);game.t+=dt;
   const h=current;h.root.position.copy(v);
-  h.torso.rotation.set(0,0,0);h.head.rotation.x=0;
+  h.torso.rotation.set(0,0,0);
+  attention(h,game.t,dt);
   adventurePose(h,game.t,open.gait,game.run,false,0,0);
   const r=clamp(s.zoom*.72,3.3,6),pitch=clamp(tilt,.18,.71);
   camera.position.set(clamp(v.x+sin(yaw)*r,-4.4,4.4),1.4+sin(pitch)*r,Math.max(-3.62,v.z+cos(yaw)*r*cos(pitch)));
@@ -5040,15 +5205,25 @@ const frontier=horizon?(()=>{
   panel(title,who+'　/　'+words);
   $('outcome').classList.add('storyShot');
   const focus=site?vec(site.x,floorAt(site.x,site.z)+1.2,site.z):current.root.position.clone().add(vec(0,1.25,0));
-  open.shot={time:performance.now(),focus,site};
+  const time=performance.now();
+  open.shot={time,last:time,focus,site};
   if(!open.room)current.root.rotation.y=Math.atan2(focus.x-pos.x,focus.z-pos.z)
  }
  function frameShot(t){
   const shot=open.shot;
   if(!shot)return;
+  const beat=game.t+(t-shot.time)*.001;
+  const dt=clamp((t-shot.last)*.001,0,.07);
+  shot.last=t;
+  const partner=actors.get(shot.site?.id);
+  attention(current,beat,dt,partner?.position,partner?.userData.rig?1.9*partner.scale.y:1.18);
+  current.head.rotation.y+=(current.look.yaw-current.torso.rotation.y-current.head.rotation.y)*(1-Math.exp(-dt*6));
+  current.head.rotation.x=current.look.pitch;
+  expression(current,beat,0);
+  islandExpressions(beat);
   const k=quiet()?1:step01(0,1400,t-shot.time),f=shot.focus;
   if(!open.room){
-   const anchor=actors.get(shot.site?.id)?.position||f;
+   const anchor=partner?.position||f;
    const dx=pos.x-anchor.x,dz=pos.z-anchor.z,dist=Math.hypot(dx,dz)||1;
    const mx=anchor.x+dx*.45,mz=anchor.z+dz*.45;
    const r=5.1-.61*k;
@@ -5057,7 +5232,7 @@ const frontier=horizon?(()=>{
    camera.position.set(mx+side*dz/dist*r,f.y+.87-k*.22,mz-side*dx/dist*r);
    if(dist<.18)camera.position.set(mx+2.3,f.y+1,mz+4);
    camera.lookAt(mx,f.y-.47,mz);
-   const rig=actors.get(shot.site?.id)?.userData.rig;
+   const rig=partner?.userData.rig;
    if(rig){rig.head.rotation.z=.07*sin(t*.003);rig.arms[0].rotation.x=-.8*sin(pi*k)}
   }else{
    camera.position.set(1.65-k*.55,2.64,3.85);camera.lookAt(0,1.07,-1.3)
