@@ -1,0 +1,50 @@
+const {chromium}=require('playwright'),assert=require('node:assert/strict'),path=require('node:path');
+const url=process.env.HORIZON_URL||require('node:url').pathToFileURL(path.resolve(__dirname,'../../web/tides/index.html')).href+'#horizon';
+const key='dchat.horizon.v1',out=process.env.TIDES_SHOTS;
+(async()=>{
+ const b=await chromium.launch({channel:process.env.DCHAT_TEST_CHANNEL||'msedge',args:['--use-angle=d3d11','--enable-gpu','--ignore-gpu-blocklist']});
+ const errors=[];
+ try{
+ const p=await b.newPage({viewport:{width:1000,height:660}});p.setDefaultTimeout(4800);
+ p.on('pageerror',e=>{console.log(e.message);errors.push(e.message)});p.on('console',m=>{if(['error','warning'].includes(m.type())){errors.push(m.text().slice(-200));console.log(m.text().slice(0,580))}});
+ const press=k=>p.keyboard.press(k),wait=t=>p.waitForTimeout(t);
+
+ const shot=async n=>{if(out)await p.screenshot({path:path.join(out,'Sculpt-'+n+'.jpg'),quality:91})};
+ const read=()=>p.evaluate(k=>JSON.parse(localStorage.getItem(k)),key);
+ await p.goto(url);await p.waitForSelector('#rose');await wait(780);
+ // A recovered save provides access to all outfits without changing a live save.
+ const baseline=await read();delete baseline.controls;
+ async function at(x,z,time,yaw=0,extra={}){
+  await p.evaluate(fixture=>{sessionStorage.setItem('echoFixture',JSON.stringify(fixture))},{...baseline,x,z,time,yaw,...extra});
+  await p.reload();await p.waitForSelector('#rose');await wait(940);
+  const s=await read();assert.ok(Math.abs(s.x-x)<.5&&Math.abs(s.z-z)<.5);
+ }
+ await p.addInitScript(k=>{
+  const f=sessionStorage.getItem('echoFixture');
+  if(f){sessionStorage.removeItem('echoFixture');localStorage.setItem(k,'broken');localStorage.setItem(k+'.backup',f)}
+ },key);
+ await at(0,6,19,0,{zoom:3,unit:0,party:5});
+ const portraits=await p.locator('#squad img').evaluateAll(images=>images.map(img=>{
+  if(!img.complete||img.naturalWidth!==112)throw Error('Portrait not ready');
+  return img.src
+ }));
+ assert.equal(portraits.length,5);
+ assert.equal(new Set(portraits).size,5);
+ for(const [i,name] of ['绯梨','汐音','青芒','琥桃','霁舟'].entries()){
+  await press(String(i+1));await wait(340);
+  assert.ok((await p.innerText('#squad .selected')).includes(name));
+  await shot('member'+i)
+ }
+ await press('1');await p.keyboard.down('s');
+ try{
+  await wait(410);await shot('stride');
+  await press('Space');await wait(220);assert.match(await p.innerText('#dust'),/跳跃/);
+  await shot('jump')
+ }finally{await p.keyboard.up('s')}
+ await wait(1350);
+ await press('p');await p.waitForSelector('#snapshot');
+ const download=p.waitForEvent('download');await p.click('#snapshot');
+ const photo=await download;assert.equal(await photo.failure(),null);
+ assert.match(photo.suggestedFilename(),/\.png$/i);
+ await press('Escape');await p.waitForSelector('#snapshot',{state:'detached'});
+ assert.deepEqual(errors,[]);console.log('PASS portraits, team switching, jump and photo export')}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})
