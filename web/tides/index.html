@@ -1880,7 +1880,9 @@ function tunic(k,torso,id,coat,deep,tone,civilian){
  const jacket=k.bake(torso),g=jacket.geometry,hemShape=g.attributes.position.clone();
  for(let i=0;i<hemShape.count;i++){
   const y=hemShape.getY(i),z=hemShape.getZ(i),f=clamp((.127-y)*3.45,0,1);
-  hemShape.setXYZ(i,hemShape.getX(i)*(1+.064*f),y+.041*f,z*(1+.45*f)+.042*f)
+  // Open the lower panels around the knees without moving the belt.
+  const front=clamp(z/.156,0,1);
+  hemShape.setXYZ(i,hemShape.getX(i)*(1+.13*f),y+(.047+.042*front)*f,z*(1+.53*f)+(.028+.117*front)*f)
  }
  g.morphAttributes.position=[hemShape];jacket.updateMorphTargets();
  const pennant=group(torso,0,.372,-.258);
@@ -1890,13 +1892,16 @@ function tunic(k,torso,id,coat,deep,tone,civilian){
  }
  return {pennant,jacket}
 }
+const thighLength=.45*1.058,shinLength=.4*1.058,soleDepth=.15*1.058;
 function trailBoots(k,leg,knee,d,deep,coat){
  const leather=dye(soot,deep,.26);
  k.loft(soot,[[.062,.067,.068],[-.077,.081,.09],[-.28,.08,.091],[-.45,.071,.069]],16);
  k.ball(soot,0,-.445,0,.071,.078,.072,2);
  k.loft(deep,[[-.321,.083,.093],[-.369,.081,.087]],16);
  for(const y of [-.336,-.362])k.loft(brass,[[y,.085,.094],[y-.006,.084,.092]],18);
- k.bake(leg);
+ // Keep the non-uniform costume scale off the joints. The ankle must
+ // rotate independently without stretching a bent shin or the sole.
+ k.bake(leg).scale.set(.846,1.058,.881);
  k.loft(leather,[[.013,.071,.07],[-.103,.083,.082,0,-.012],[-.241,.072,.074,0,-.01],
   [-.368,.055,.063],[-.429,.066,.074]],16);
  k.loft(coat,[[.029,.082,.086],[-.038,.093,.088],[-.079,.084,.087]],16);
@@ -1906,21 +1911,26 @@ function trailBoots(k,leg,knee,d,deep,coat){
   const y=-.119-j*.051,z=.074-.004*j;
   for(const a of [-1,1])k.rod(0xc18962,[a*.035,y,z],[-a*.035,y-.04,z-.001],.004)
  }
+ k.seam(brass,.005,[[d*.078,-.105,-.013],[d*.071,-.235,-.012],[d*.053,-.364,-.014],[d*.061,-.406,.011]]);
+ k.tube(0x884337,0,-.368,0,.068,.043,.069,14);
+ k.box(brass,.066*d,-.368,0,.016,.039,.049);
+ k.ball(leather,0,-.4,0,.07,.063,.076,1);
+ k.bake(knee).scale.set(.846,1.058,.881);
+ const ankle=group(knee,0,-shinLength);
  // Raised toe cap, heel counter and the piping along the side seam.
  k.loft(deep,[[-.437,.068,.066,0,.097],[-.46,.078,.092,0,.116],
   [-.493,.081,.103,0,.123],[-.506,.074,.096,0,.121]],20);
- k.seam(brass,.005,[[d*.078,-.105,-.013],[d*.071,-.235,-.012],[d*.053,-.364,-.014],
-  [d*.076,-.464,.021],[d*.081,-.474,.127],[d*.062,-.473,.183],[0,-.465,.208]]);
+ k.seam(brass,.005,[[d*.061,-.406,.011],[d*.076,-.464,.021],[d*.081,-.474,.127],[d*.062,-.473,.183],[0,-.465,.208]]);
  k.box(brass,0,-.445,.168,.042,.042,.013,.785,0,-.59);
  k.box(coat,0,-.443,.176,.027,.027,.009,.785,0,-.59);
  k.loft(deep,[[-.392,.062,.046,0,-.031],[-.478,.079,.064,0,-.033],[-.523,.076,.063,0,-.028]],16);
- k.tube(0x884337,0,-.368,0,.068,.043,.069,14);
- k.box(brass,.066*d,-.368,0,.016,.039,.049);
  k.loft(leather,[[-.352,.052,.052],[-.423,.072,.105,0,.034],[-.454,.079,.134,0,.062],
   [-.486,.082,.148,0,.071],[-.518,.081,.147,0,.072]],20);
  k.loft(0x332332,[[-.502,.083,.151,0,.07],[-.521,.085,.152,0,.07],[-.55,.081,.149,0,.07],[-.55,0,0,0,.07]],20);
  k.loft(brass,[[-.507,.085,.153,0,.07],[-.515,.085,.153,0,.07]],20);
- k.bake(knee)
+ for(let j=1;j<k.pos.length;j+=3)k.pos[j]+=.4;
+ k.bake(ankle).scale.set(.846,1.058,.881);
+ return ankle
 }
 function fieldSleeve(k,arm,elbow,d,deep,coat,tone,id,grip){
  const cloth=id===1?0xe2f7ff:id===4?deep:coat;
@@ -1969,6 +1979,7 @@ function fieldSleeve(k,arm,elbow,d,deep,coat,tone,id,grip){
  k.box(brass,0,-.176,.069,.041,.041,.012,.785);
  k.ball(tone,0,-.176,.076,.014,.019,.009,1);
  // Both the knuckles and the hilt use the same pitched grip frame.
+ if(grip)k.bake(elbow);
  const start=k.pos.length;
  k.loft(soot,[[-.238,.042,.045],[-.266,.046,.054],[-.294,.043,.056,d*.007],[-.32,.026,.046,d*.018]],20);
  k.cord(deep,[[d*.03,-.247,-.022,.006],[d*.045,-.27,.006,.007],[d*.044,-.291,.035,.005]]);
@@ -2078,22 +2089,28 @@ function adventurer(id,palette=roster[id],civilian=false){
  head.scale.set(.895/frame,.941,.973);
  const eyes=sculptFace(k,head,deep,tone,id,civilian);
  const {tail,locks}=hairStyle(k,head,id,hair,deep,tone,coat),{pennant,jacket}=tunic(k,torso,id,coat,deep,tone,civilian);
- const legs=[],arms=[],knees=[],elbows=[];
+ const legs=[],arms=[],knees=[],elbows=[],ankles=[];
+ let wrist=null;
  head.name='head';
  for(const d of [-1,1]){
-  const leg=group(root,.096*d,1),knee=group(leg,0,-.45);
-  leg.scale.set(.846,1.058,.881);
-  trailBoots(k,leg,knee,d,deep,coat);
+  const leg=group(root,.096*d,1),knee=group(leg,0,-thighLength);
+  leg.rotation.order='YXZ';
+  ankles.push(trailBoots(k,leg,knee,d,deep,coat));
   const arm=group(torso,.218*d,.542),elbow=group(arm,0,-.305);
   arm.scale.set(.882,1.089,.862);
   fieldSleeve(k,arm,elbow,d,deep,coat,tone,id,!civilian&&d===1);
-  if(!civilian&&d===1)tideBlade(k,tone,deep,id);
-  k.bake(elbow);arm.name='arm'+d;
+  if(!civilian&&d===1){
+   tideBlade(k,tone,deep,id);
+   wrist=group(elbow,0,-.263);
+   for(let j=1;j<k.pos.length;j+=3)k.pos[j]+=.263;
+   k.bake(wrist)
+  }else k.bake(elbow);
+  arm.name='arm'+d;
   legs.push(leg);knees.push(knee);arms.push(arm);elbows.push(elbow)
  }
  costume(root,silk,.65);if(!civilian)inkEdges(root);root.visible=false;
  const look={x:0,y:0,yaw:0,pitch:.048,focus:0,smile:.27,joy:0};
- const h={root,torso,legs,arms,head,tail,locks,eyes,pennant,jacket,knees,elbows,name,el,tone,id,look,hp:100,e:0,q:0,attack:0};
+ const h={root,torso,legs,arms,head,tail,locks,eyes,pennant,jacket,knees,ankles,elbows,wrist,name,el,tone,id,look,hp:100,e:0,q:0,attack:0};
  adventurePose(h,0,0,0,false,0,0);
  return h
 }
@@ -2169,10 +2186,41 @@ function expression(h,t,cast,shutter=false){
  face[3]=joy+(1-joy)*(1-focused)*(.43+.56*h.look.smile);
  face[4]=joy
 }
-function adventurePose(h,t,phase,speed,special,land,cast){
+// Fit the ankle plane to the walkable surface, then solve the two fixed
+// length leg segments. No per-vertex work or change to the physics origin.
+function plantBoot(h,i,stride,lift,ground){
+ const leg=h.legs[i],ankle=h.ankles[i],root=h.root,base=root.position;
+ const angle=root.rotation.y,side=cos(angle),forward=sin(angle);
+ const a=angle+leg.rotation.y,c=cos(a),s=sin(a);
+ const x=base.x+side*leg.position.x+forward*leg.position.z;
+ const z=base.z-forward*leg.position.x+side*leg.position.z;
+ function at(u,v){
+  return ground?clamp(ground(x+u*c+v*s,z-u*s+v*c)-base.y,-.24,.29):0
+ }
+ // Shorten a downhill step if the foot would be beyond full extension.
+ const drop=leg.position.y-soleDepth-.006-at(0,stride);
+ const reach=Math.sqrt(Math.max(0,(thighLength+shinLength)**2-drop*drop));
+ stride=clamp(stride,-reach,reach);
+ const pitch=clamp(Math.atan2(at(0,stride-.067)-at(0,stride+.19),.257),-.42,.42)+.26*lift;
+ const roll=clamp(Math.atan2(at(.069,stride)-at(-.069,stride),.138),-.32,.32);
+ const cp=cos(pitch),sp=sin(pitch),cr=cos(roll),sr=sin(roll);
+ let y=-Infinity;
+ for(let j=-1;j<=1;j++)for(let k=-1;k<=1;k++){
+  const u=j*.069,v=.062+k*.131,dy=u*sr-soleDepth*cr;
+  y=Math.max(y,at(u*cr+soleDepth*sr,stride+dy*sp+v*cp)-dy*cp+v*sp)
+ }
+ const below=leg.position.y-y-.006-.132*lift;
+ const bend=Math.acos(clamp((below*below+stride*stride-thighLength**2-shinLength**2)/(2*thighLength*shinLength),-1,1));
+ const thigh=-Math.atan2(stride,below)-Math.atan2(shinLength*sin(bend),thighLength+shinLength*cos(bend));
+ leg.rotation.x=thigh;
+ h.knees[i].rotation.x=bend;
+ ankle.rotation.set(pitch-thigh-bend,0,roll)
+}
+function adventurePose(h,t,phase,speed,special,land,cast,ground=null){
+ if(h.wrist)h.wrist.rotation.set(0,0,0);
  const run=clamp(speed,0,1.18),breath=sin(t*3),step=sin(phase);
- const dip=clamp(land*.45,0,.126);
- const hip=1.058-dip-(.018+.041*step*step)*run;
+ const dip=clamp(land*.32,0,.09);
+ const hip=1.053-dip-(.026+.048*step*step)*run;
  h.torso.position.y=hip+.01+.009*breath;
  const idle=special?0:1-Math.min(1,run+cast);
  const lean=[-.061,.035,.079,-.035,.013][h.id]*idle;
@@ -2183,8 +2231,10 @@ function adventurePose(h,t,phase,speed,special,land,cast){
  const twist=idle*[.243,-.187,.284,-.155,.169][h.id];
  h.head.rotation.y=twist+h.look.yaw*idle+.013*sin(t*1.31)-.24*h.torso.rotation.y;
  h.torso.rotation.y-=twist;
- h.jacket.morphTargetInfluences[0]=special?1:Math.min(1,run+.47*cast+dip*3);
- h.tail.rotation.x=.118+.05*sin(t*3.2)+run*.43;
+ h.jacket.morphTargetInfluences[0]=special?1:Math.min(1,run+.57*cast+dip*7);
+ // Pull long locks away from the raised shoulder and travelling gear.
+ const turnClearance=Math.abs(h.head.rotation.y)*.29;
+ h.tail.rotation.x=.157+.043*sin(t*3.2)+run*.34+turnClearance+.1*cast;
  h.tail.rotation.z=.043*sin(t*2.4+.8)+.098*run*sin(phase-.56);
  h.locks.morphTargetInfluences[0]=.34*sin(t*2.4-.8)+run*.48*sin(phase-1.66)+.16*cast;
  h.pennant.rotation.x=.022+.042*sin(t*3.7)+run*.41;
@@ -2193,24 +2243,29 @@ function adventurePose(h,t,phase,speed,special,land,cast){
  for(let i=0;i<2;i++){
   const d=i?1:-1,leg=h.legs[i],arm=h.arms[i],elbow=h.elbows[i];
   leg.position.y=hip;
-  leg.position.z=d*.075*idle;
-  leg.rotation.z=(i?.048:-.066)*idle;
+  leg.position.z=d*.04*idle;
+  leg.position.x=d*(.096+.013*idle);
+  leg.rotation.set(0,d*idle*(i?.106:.212),0);
+  elbow.rotation.z=0;
   arm.rotation.y=d*idle*.118;
   if(special){
+   h.ankles[i].rotation.set(0,0,0);
    h.knees[i].rotation.x=.47+.2*sin(t*7+d);
    elbow.rotation.x=-.22;continue
   }
   // Raise the trailing heel during recovery, flex both knees on landing.
   const lift=Math.max(0,d*cos(phase));
-  const bend=.068+run*(.13+.91*lift*lift)+2.6*dip;
-  leg.rotation.x=-d*step*run*.446-.53*bend;
-  leg.rotation.y=d*idle*(i?.116:.315);
-  h.knees[i].rotation.x=bend;
+  plantBoot(h,i,d*step*run*.324,run*lift*lift,ground);
   const relaxed=i?.07:[.16,.043,.19,.13,.048][h.id];
-  arm.rotation.z=d*(.224+.014*breath+.112*run+.61*cast*i+relaxed*.67*idle);
+  arm.rotation.z=d*(.269+.014*breath+.125*run+.56*cast*i+relaxed*.67*idle);
   arm.rotation.x=.112+d*step*run*.52-1.67*cast*i+(i?.085:-.108)*idle;
   elbow.rotation.x=-.243-.474*run+.033*breath-.29*cast*i;
   if(!i){arm.rotation.x+=idle*.256;elbow.rotation.x-=idle*(.096+relaxed*2.2);elbow.rotation.z=.087*idle}
+ }
+ if(!special){
+  const bend=Math.max(-h.legs[0].rotation.x,-h.legs[1].rotation.x);
+  const folds=h.jacket.morphTargetInfluences;
+  folds[0]=Math.max(folds[0],clamp((bend-.13)*1.36,.09,1))
  }
 }
 
@@ -2563,7 +2618,10 @@ function pursue(f,dt,dx,dz){
  const p=f.root.position,r=f.boss?.83:.46,speed=f.slime?1.91:f.boss?1.74:1.55;
  // Turn tangentially before contact so a direct pursuit cannot stick on trees or the tent.
  for(const o of obstacles){
-  const x=o.x-p.x,z=o.z-p.z,along=x*dx+z*dz,side=x*dz-z*dx;
+  if(p.y>=o.top||p.y+2.2<=o.bottom)continue;
+  const x=o.x-p.x+clamp(p.x-o.x,-(o.hx||0),o.hx||0);
+  const z=o.z-p.z+clamp(p.z-o.z,-(o.hz||0),o.hz||0);
+  const along=x*dx+z*dz,side=x*dz-z*dx;
   if(along<=0||along>o.r+r+.46||Math.abs(side)>o.r+r+.03)continue;
   const turn=(Math.abs(side)<.07?f.side:-Math.sign(side))*clamp(1.68-(Math.hypot(x,z)-o.r-r)*3,.12,1.58);
   const old=dx;dx=dx*cos(turn)+dz*sin(turn);dz=dz*cos(turn)-old*sin(turn);
@@ -3304,11 +3362,17 @@ const frontier=horizon?(()=>{
   const original=basin(x,z);
   for(const p of pads){
    const gap=Math.max(Math.abs(x-p.x),Math.abs(z-p.z));
-   if(gap<4.4)return p.y+(original-p.y)*step01(2.15,4.4,gap)
+   if(p.cave){
+    // Keep the passage below the rock canopy even on steep headlands.
+    // Fade the correction out at the mouth instead of creating a step.
+    const d=Math.max(Math.abs(x-p.x)*1.6,Math.abs(z-p.z));
+    if(d<7.5)return original-(original-p.y-clamp(original-p.y,-.48,.48))*(1-step01(3.75,7.5,d))
+   }else if(gap<4.4)return p.y+(original-p.y)*step01(2.15,4.4,gap)
   }
   return original
  }
  const caves=[[-24,-15],[26,-5],[-25,-44],[25,-58],[-19,-86],[20,-108],[-26,-110],[25,-78],[-24,70],[24,101],[22,128],[-25,174],[25,210],[-19,237]];
+ for(const [x,z] of caves)pads.push({x,z,y:basin(x,z),cave:true});
  const points=[],byId=new Map();
  function site(id,kind,name,x,z,extra={}){
   const a={id,kind,name,x,z,zone:region(z),y:height(x,z),...extra};points.push(a);byId.set(id,a);return a
@@ -3528,6 +3592,11 @@ const frontier=horizon?(()=>{
   k.box(stone,x+1.3,y+4,z-.56,.5,1.63,.56);
   if(type==='shop')for(let j=-3;j<4;j++)k.box(j%2?0xff7353:snow,x+j*.54,y+2.48,z+2.24,.55,.11,1.42,0,0,.31)
  }
+ // Axis-aligned spans cover long walls and rails without the gaps between
+ // separate post colliders. A finite bottom leaves a passage under a lintel.
+ function span(c,x,z,hx,hz,top,bottom=-Infinity){
+  c.solids.push({x,z,hx,hz,top,bottom,r:0})
+ }
  function feature(c,k,type,x,z,p){
   const y=height(x,z),block=(a,b,r,h)=>c.solids.push({x:a,z:b,r,top:y+h});
   if(x===-28&&z===-57){
@@ -3538,6 +3607,8 @@ const frontier=horizon?(()=>{
     k.box(i%2?0x867467:0x987c68,u,y+.43,b,.33,1.26+.48*sin(i),.79);
     block(u,b,.27,1.5)
    }
+   span(c,x,z-.55,1.14,.44,y+.78);
+   span(c,x,z-1.8,2,.22,y+.76);
    k.box(bark,x,y+.66,z-.55,2.27,.12,.87);
    for(const d of [-1,1]){
     k.box(bark,x+.94*d,y+.33,z-.55,.13,.63,.72);
@@ -3548,16 +3619,21 @@ const frontier=horizon?(()=>{
    k.box(0x467354,x,y+.32,z-1.8,4,.87,.41);
   }else if(type==='home'||type==='shop'||type==='hall'){
    hut(k,x,y,z,p,type);joinery(k,x,y,z,p,type);carpentry(k,x,y,z,p,type);
-   for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++)block(x+1.39*a,z+1.16*b,.85,4.4);
+   span(c,x,z,2.22,2.08,y+3.16);
+   span(c,x,z,2.44,2.23,y+3.73,y+2.78);
+   span(c,x,z,1.43,2.21,y+4.46,y+3.12);
+   if(type==='hall')span(c,x,z,.99,.99,y+6.73,y+4.28);
+   if(type==='shop')span(c,x,z+2.24,1.92,.71,y+2.8,y+2.21);
    if(type==='hall'){k.tube(0xffeaba,x,y+4.61,z,.81,2,.81);k.tube(0x245470,x,y+6,z,1.15,1.4,0)}
   }else if(type==='mill'||type==='tower'){
    const mill=type==='mill',h=mill?5:9;
-   block(x,z,1.58,h+1);
+   block(x,z,1.68,h+1.64);
    k.tube(0xffedbf,x,y+h*.43,z,1.66,h*1.2,.95,12);
    for(let j=1;j<=3;j++)k.tube(mill?bark:0xbc3d35,x,y+h*j/4,z,1.67-j*.19,mill?.16:.76,1.68-j*.19,12);
    k.tube(0x375068,x,y+h+.72,z,1.65,1.8,.06,12);
    if(mill){
     const wheel=new Craft();
+    span(c,x,z+1.47,3.28,.17,y+7.53,y+.94);
     for(let j=0;j<4;j++){
      const a=j*pi/2;
      wheel.rod(bark,[0,0,0],[3.26*cos(a),3.26*sin(a),0],.08);
@@ -3574,6 +3650,7 @@ const frontier=horizon?(()=>{
     k.tube(0x9da99d,x+2*a,y+1.42,z,.58,4.95,.42,7);
     k.tube(gold,x+2*a,y+3.43,z,.55,.15);block(x+2*a,z,.55,4)
    }
+   span(c,x,z,2.8,.62,y+4.19,y+3.55);
    k.box(0x67837e,x,y+3.85,z,5.6,.57,1.23);k.ball(gold,x,y+3.96,z+.63,.38,.55,.14)
   }else{
    block(x,z,2,13);k.tube(0x473447,x,y+4,z,2,10,.86,10);
@@ -3595,7 +3672,8 @@ const frontier=horizon?(()=>{
    k.ball(0x657688,x,y+4.42,z+i*1.32,3.1,1.36,1.47,1)
   }
   k.ball(0x404d6b,x,y+1,z-3.69,2.53,3.83,.78,1);
-  c.solids.push({x,z:z-3.7,r:1.15,top:y+4.5});
+  span(c,x,z-3.7,2.47,.77,y+4.75);
+  span(c,x,z,3.12,4.08,y+5.78,y+3.04);
   for(let j=0;j<4;j++)k.tube(0x91eddb,x-1+j*.182,y+1,z-2.81,.18,1.57+.62*sin(j),0,5,j*.12)
  }
  function makeChunk(i,j){
@@ -3606,12 +3684,17 @@ const frontier=horizon?(()=>{
   for(const [x,z] of caves)if(inside(x,z))grotto(c,k,x,z);
   if(inside(-4,12)){
    harbor(k);
+   for(const d of [-1,1])span(c,-4+1.43*d,15.1,.114,5.16,1.83);
+   span(c,-4.96,13.8,.41,.74,1.95);
+   span(c,-4.95,18,.42,.735,2.16);
    for(let m=0;m<29;m++){
     const z=10+m*.4;k.box(bark,-4,1.2,z,3,.2,.38);
     if(m%5===0)for(const d of [-1,1])k.tube(0x643f33,-4+1.43*d,.51,z,.12,2.49)
    }
    for(let n=0;n<3;n++){
     const x=2+n*5,z=19+n*1.6;
+    span(c,x,z,1.58,.84,1.06);
+    span(c,x+.3,z,1.7,.08,5.08,.76);
     skiff(k,x,z,n);k.rod(bark,[x,.5,z],[x,5,z],.071);
     k.tri(n%2?0xf9804f:snow,[x,.86,z],[x,4.83,z],[x+2,1,z]);k.tri(snow,[x,.86,z],[x+2,1,z],[x,4.83,z])
    }
@@ -3623,6 +3706,7 @@ const frontier=horizon?(()=>{
    for(let d of [-1,1]){
     for(let a=0;a<3;a++){
      const x=3.45*d,z=2.6-a*5,y=height(x,z);
+     c.solids.push({x,z,r:.19,top:y+3.22});
      k.rod(0x344e52,[x,y,z],[x,y+2.73,z],.063);
      k.tube(0xffca5b,x,y+2.66,z,.234,.52,.26,6);
      k.tube(0x435763,x,y+3.05,z,.36,.28,0,6);lampwork(k,x,y,z)
@@ -3640,7 +3724,7 @@ const frontier=horizon?(()=>{
    const x=X+seeded(i,j,n+10)*16,z=Z+seeded(j+2,i,n+65)*16,y=height(x,z),v=seeded(x,z);
    if(z>118&&(Math.hypot(x,z-136)<11.7||courtGap(x,z)<10||clearDelta(x,z)))continue;
    if(z>33&&Math.abs(x)<5.5&&[60,81,109,147].some(v=>Math.abs(v-z)<2))continue;
-   if((x< -6&&x> -21&&z> -12&&z<6)||y<.72||pathGap(x,z)<1.37||Math.abs(x)<1.45||points.some(p=>dist({x,z},p)<2.35)||facilities.some(f=>Math.hypot(x-f[1],z-f[2])<3.7)||caves.some(([a,b])=>Math.hypot(a-x,b-z)<4.8))continue;
+   if((x< -6&&x> -21&&z> -12&&z<6)||y<.72||pathGap(x,z)<1.37||Math.abs(x)<1.45||points.some(p=>dist({x,z},p)<2.35)||facilities.some(f=>Math.hypot(x-f[1],z-f[2])<3.7)||caves.some(([a,b])=>Math.abs(a-x)<5.7&&Math.abs(b-z)<7.1))continue;
    const h=(forest?4:2.4)+v*3;
    if(n%4&&(!forest&&n>4||v<.26)){
     k.ball(forest?0x557377:0x939586,x,y-.15,z,.42+v,.31+v*.28,.57,0,v);
@@ -3654,7 +3738,7 @@ const frontier=horizon?(()=>{
     const a=strand*turn/5+v;
     k.rod(trunk,[x+wide*cos(a),y-.11,z+wide*sin(a)],
       [x+.08*cos(a),y+h*(.47+.23*sin(a)),z+.08*sin(a)],.082,.017,4)
-   }c.solids.push({x,z,r:.29,top:y+h});
+   }c.solids.push({x,z,r:wide,top:y+h});
    canopy(k,x,y,z,h,v,forest,col);
    stand.tube(forest?0x55434a:bark,x,y+h*.36,z,wide,h,.12,5);
    stand.ball(col[1],x,y+h,z,2.34,1.97,2.31,0);
@@ -4106,9 +4190,10 @@ const frontier=horizon?(()=>{
    }
   }
   for(let j=0;j<2;j++){
-   const x=-5+j*.68;crate(k,x,1.31,14,.62);
-   k.tube(0x895639,x,1.72,18,.32,.84,.32,10);
-   for(let n=0;n<3;n++)k.tube(n===1?0xc58e56:navy,x,1.43+.25*n,18,.334,.047,.334,10)
+   const x=-5.03+j*.15,z=17.62+j*.76;
+   crate(k,x,1.31,13.4+j*.79,.62);
+   k.tube(0x895639,x,1.72,z,.32,.84,.32,10);
+   for(let n=0;n<3;n++)k.tube(n===1?0xc58e56:navy,x,1.43+.25*n,z,.334,.047,.334,10)
   }
   for(let i=0;i<3;i++){
    const x=2+i*5,z=19+i*1.6;
@@ -4169,6 +4254,10 @@ const frontier=horizon?(()=>{
  }
  function dressLandscape(c,k,inside,X,Z){
   if(inside(7,-94)){
+   for(const d of [-1,1])for(let j=0;j<6;j++){
+    const x=3+(j+.5)*11/6;
+    span(c,x,-94+d*1.22,11/12,.092,bridgeY(x)+.96)
+   }
    for(let j=0;j<24;j++){
     const x=3+j*11/23,y=bridgeY(x);
     k.box(j%3?0x875840:0x9a6b4d,x,y-.117,-94,.495,.214,2.65,Math.atan2(bridgeY(x+.2)-bridgeY(x-.2),.4));
@@ -4502,6 +4591,10 @@ const frontier=horizon?(()=>{
   k.bake(root);
   const halo=ring(.75,0xffce78,.72);halo.position.y=.13;root.add(halo);
   root.userData.halo=halo;
+  if(root.userData.rig)root.userData.collider={r:.36,h:2.1};
+  if(kind==='chest'||kind==='cave')root.userData.collider={r:0,hx:.62,hz:.42,h:.84};
+  if(kind==='beacon')root.userData.collider={r:.47,h:1.79};
+  if(kind==='camp')root.userData.collider={r:.65,h:.71};
   return root
  }
  function recycle(id,obj){
@@ -4542,10 +4635,19 @@ const frontier=horizon?(()=>{
      obj.position.y=h-.057
     }
    }
-   if(p.kind==='folk'){
-    const x=p.x+.84*sin(s.time*.19+p.x)*(night.value>.53?.22:1);
-    obj.position.set(x,floorAt(x,p.z),p.z);
-    obj.rotation.y=d<4?Math.atan2(pos.x-x,pos.z-p.z):cos(s.time*.19+p.x)*1.2
+   if(obj.userData.rig){
+    const sway=p.kind==='folk'?.84*sin(s.time*.19+p.x)*(night.value>.53?.22:1):0;
+    const v=obj.position.set(p.x+sway,floorAt(p.x+sway,p.z),p.z);
+    for(let i=0;i<3;i++){
+     if(!staticContacts(v,.36,2.1))break;
+     v.y=floorAt(v.x,v.z)
+    }
+    obj.rotation.y=d<4?Math.atan2(pos.x-v.x,pos.z-v.z):cos(s.time*.19+p.x)*1.2
+   }
+   const body=obj.userData.collider;
+   if(body){
+    const v=obj.position;
+    body.x=v.x;body.z=v.z;body.bottom=v.y;body.top=v.y+body.h
    }
    const halo=obj.userData.halo;
    halo.material.color.set(s.done[p.id]?'#7dffe4':p.seq?powers[+p.seq[0]][1]:'#ffda86');
@@ -4734,15 +4836,63 @@ const frontier=horizon?(()=>{
   if(Math.abs(z+94)<1.26&&x>=3&&x<=14)return Math.max(h,bridgeY(x));
   return Math.abs(x+4)<1.55&&z>=10&&z<=21.5?Math.max(1.30,h):h
  }
+ // A vertical capsule projects to a circle. Offset from the closest point on
+ // each wall or post, including the case of a save inside a new solid.
+ const bodyHeight=2.24,bodyRadius=.42;
+ function gapSq(x,z,o){
+  const dx=Math.max(0,Math.abs(x-o.x)-(o.hx||0)),dz=Math.max(0,Math.abs(z-o.z)-(o.hz||0));
+  return dx*dx+dz*dz
+ }
+ function separate(p,o,r){
+  const x=p.x-o.x,z=p.z-o.z,hx=o.hx||0,hz=o.hz||0;
+  if(Math.abs(x)>=hx+r||Math.abs(z)>=hz+r)return false;
+  const dx=x-clamp(x,-hx,hx),dz=z-clamp(z,-hz,hz),d2=dx*dx+dz*dz;
+  if(d2>=r*r-1e-9)return false;
+  if(d2>1e-12){
+   const k=r/Math.sqrt(d2)-1;p.x+=dx*k;p.z+=dz*k
+  }else if(hx-Math.abs(x)<hz-Math.abs(z))p.x=o.x+(x<0?-1:1)*(hx+r);
+  else p.z=o.z+(z<0?-1:1)*(hz+r);
+  return true
+ }
+ function staticContacts(p,r,size){
+  let changed=false;
+  for(const o of obstacles){
+   if(p.y>=o.top||p.y+size<=o.bottom)continue;
+   if(separate(p,o,o.r+r))changed=true
+  }
+  return changed
+ }
+ // A resident can walk between a stationary player and a wall. Projecting
+ // along the same normal then oscillates between the two contacts. Slide
+ // around that resident on the nearest free arc, never through the wall.
+ function freeArc(p,r){
+  for(const obj of actors.values()){
+   if(!obj.userData.rig)continue;
+   const o=obj.userData.collider,rad=r+o.r;
+   if(p.y>=o.top||p.y+bodyHeight<=o.bottom||gapSq(p.x,p.z,o)>=rad*rad-1e-7)continue;
+   const a=Math.atan2(p.z-o.z,p.x-o.x);
+   for(let j=1;j<=18;j++)for(const d of [-1,1]){
+    const u=a+d*j*pi/18,x=o.x+rad*cos(u),z=o.z+rad*sin(u);
+    if(Math.hypot(x-p.x,z-p.z)>.94)continue;
+    const blocks=b=>p.y<b.top&&!(p.y+bodyHeight<=b.bottom)&&gapSq(x,z,b)<(b.r+r)**2-1e-7;
+    if(obstacles.some(blocks))continue;
+    let occupied=false;
+    for(const other of actors.values())if(other.userData.collider&&blocks(other.userData.collider)){occupied=true;break}
+    if(!occupied){p.x=x;p.z=z;return}
+   }
+  }
+ }
  function resolve(p,r){
   p.x=clamp(p.x,-47,47);p.z=clamp(p.z,-130,southLimit);
-  for(let pass=0;pass<2;pass++)for(const o of obstacles){
-   if(o.r<=0||p.y>o.top+.25)continue;
-   const d=dist(p,o);
-   if(d<r+o.r){
-    const a=Math.atan2(p.z-o.z,p.x-o.x);
-    p.x=o.x+cos(a)*(r+o.r);p.z=o.z+sin(a)*(r+o.r)
+  for(let i=0;i<4;i++){
+   let moved=false;
+   if(p===pos)for(const obj of actors.values()){
+    const body=obj.userData.collider;
+    if(!body||p.y>=body.top||p.y+bodyHeight<=body.bottom)continue;
+    if(separate(p,body,r+body.r))moved=true
    }
+   if(!staticContacts(p,r,bodyHeight)&&!moved)break;
+   if(i===3&&p===pos)freeArc(p,r)
   }
   if(!s.done.leaf&&Math.abs(p.x)<3&&Math.abs(p.z+88)<.82)p.z=-88+(p.z>=-88?.82:-.82);
   if(p!==pos)p.y=Math.max(-.35,floorAt(p.x,p.z))
@@ -4780,7 +4930,12 @@ const frontier=horizon?(()=>{
   if(game.sprint&&!wet)velocity.copy(dashDir).multiplyScalar(6+16*game.sprint/.19);
   else velocity.lerp(aim.copy(walk).multiplyScalar(speed),1-Math.exp(-dt*(flight?6:19)));
   const originX=pos.x,originZ=pos.z;
-  pos.addScaledVector(velocity,dt);resolve(pos,.36);
+  // Cap every horizontal step to less than half the capsule radius, even
+  // during the first frame of a dash or when rendering stalls.
+  const steps=Math.max(1,Math.ceil(velocity.length()*dt/.19));
+  for(let i=0;i<steps;i++){
+   pos.addScaledVector(velocity,dt/steps);resolve(pos,bodyRadius)
+  }
   let floor=Math.max(-.53,floorAt(pos.x,pos.z)),cost=0;
   const gain=floor-Math.max(h,-.53),slope=gain/Math.max(.001,Math.hypot(pos.x-originX,pos.z-originZ));
   const lift=['draft','gust'].some(id=>s.done[id]&&dist(pos,byId.get(id))<2.55)||machines.wind>s.time&&dist(pos,open.wind)<1.75;
@@ -4798,7 +4953,13 @@ const frontier=horizon?(()=>{
   if(flight||pos.y>floor+.28){
    if(!flight)flight=1;
    vertical=Math.max(flight===2?-1.72:-19,vertical-dt*(flight===2?10:17.8));
+   const head=pos.y+bodyHeight;
    pos.y+=vertical*dt;
+   if(vertical>0)for(const o of obstacles){
+    if(o.bottom>=head&&o.bottom<pos.y+bodyHeight&&gapSq(pos.x,pos.z,o)<bodyRadius**2){
+     pos.y=o.bottom-bodyHeight;vertical=0;flight=1
+    }
+   }
    if(flight===2){cost=6.3;mode=lift?'上升气流':'滑翔'}
    else mode=vertical>0?'跳跃':'下落';
    if(pos.y<=floor&&vertical<=0){landing=clamp(-vertical*.024,.06,.29);flight=0;vertical=0;fx(wet?1300:360,.17)}
@@ -4817,7 +4978,9 @@ const frontier=horizon?(()=>{
    if(wet)warp('b0','体力耗尽 · 海风送你回港')
   }
   landing=Math.max(0,landing-dt);
-  const stride=velocity.length();
+  // Stop the gait and view lead when the wall has cancelled our motion.
+  const stride=Math.min(velocity.length(),Math.hypot(pos.x-originX,pos.z-originZ)/Math.max(dt,.001));
+  open.stride=stride;
   open.gait=(open.gait||0)+dt*clamp(stride*2.42,0,20);
   game.run+=(clamp(stride/4.6,0,1)-game.run)*(1-Math.exp(-dt*21));
   if(game.run>.06&&!game.cast){
@@ -4862,7 +5025,7 @@ const frontier=horizon?(()=>{
   const target=photo?camera.position:enemy?enemy.root.position:company?.position;
   const height=photo?0:enemy?(enemy.slime?.63:1.43):company?1.9*company.scale.y:0;
   attention(h,t,dt,target,height,photo,open.lens?.mood);
-  adventurePose(h,t,open.gait||0,game.run,flight||mode==='游泳'||mode==='攀爬',landing,Math.min(1,game.cast*5));
+  adventurePose(h,t,open.gait||0,game.run,flight||mode==='游泳'||mode==='攀爬',landing,Math.min(1,game.cast*5),floorAt);
   const reach=Math.max(0,(open.touch||0)-s.time);
   if(reach>0){const f=sin(pi*reach/.43);h.torso.rotation.x+=f*.25;h.arms[1].rotation.x-=f*1.5}
   if(mode==='攀爬'){
@@ -4890,14 +5053,124 @@ const frontier=horizon?(()=>{
     }
    }
   }
+  guardHands(h);
   skyStep(dt);ecology(dt)
  }
- const camGoal=vec(),look=vec();
+ // Sample the grip using the same pitch and shaft dimensions as tideBlade.
+ // The glove and weapon move together, leaving reach and combat rules intact.
+ const contact=vec(),closeBy=[];
+ function handContact(node,y,z,r,x=0){
+  const p=contact.set(x,y,z).applyMatrix4(node.matrixWorld);
+  for(const o of closeBy){
+   if(p.y-r>=o.top||p.y+r<=o.bottom)continue;
+   if(gapSq(p.x,p.z,o)<(o.r+r)**2)return true
+  }
+  return false
+ }
+ function gripBlocked(h){
+  const id=h.id,w=h.wrist,pitch=id===1||id===3?.47:.68;
+  const size=[.91,1.03,.84,.83,1][id];
+  w.updateWorldMatrix(true,false);
+  if(handContact(h.elbows[1],-.1,0,.09)||handContact(h.elbows[1],-.21,0,.09))return true;
+  for(let i=-1;i<=5;i++){
+   const z=i<0?-.22:i*size/5;
+   const r=i<1?.088:i>=3?(id===3?.214:id===1?.164:id===2?.16:.109):.109;
+   if(handContact(w,-.047-z*sin(pitch),z*cos(pitch),r,.35*z))return true;
+   if(i>=2&&contact.y<pos.y+2.2&&dist(contact,pos)<.23+r)return true
+  }
+  return false
+ }
+ const guards=[
+  [.33,.158,-1.79,-.74,-.36],[.33,.158,-1.79,-.74,.25],
+  [-.31,.19,-1.5,.28,-.84],[-.31,.036,-1.5,.28,-.84],
+  [-.31,.44,-.86,.69,-.84],[-.31,.19,-.86,.69,-.84],
+  [.95,.44,-.52,1.06,.12],[.95,.44,-.52,1.06,-.37],
+  [.95,.19,-.52,1.06,.12],[.95,.19,-.52,1.06,-.37],
+  [.95,.036,-.52,1.06,.58],[.95,-.13,-.52,1.06,.12],
+  [.57,.08,-1.31,.82,-.59]
+ ];
+ function guardHands(h){
+  closeBy.length=0;
+  for(const o of obstacles){
+   if(o.top>pos.y-.1&&!(o.bottom>pos.y+3)&&gapSq(pos.x,pos.z,o)<(o.r+1.95)**2)closeBy.push(o)
+  }
+  for(const obj of actors.values()){
+   const b=obj.userData.collider;
+   if(b&&gapSq(pos.x,pos.z,b)<(b.r+1.95)**2)closeBy.push(b)
+  }
+  if(!closeBy.length)return;
+  const left=h.elbows[0];
+  left.updateWorldMatrix(true,false);
+  if(handContact(left,-.31,0,.08)||handContact(left,-.09,0,.1)){
+   h.arms[0].rotation.set(.24,0,-.162);left.rotation.set(-.93,0,0)
+  }
+  if(!gripBlocked(h))return;
+  const arm=h.arms[1],elbow=h.elbows[1],w=h.wrist;
+  // First turn the wrist, then draw the arm in and take a vertical guard.
+  for(const turn of [-.62,.68]){
+   w.rotation.y=turn;
+   if(!gripBlocked(h))return
+  }
+  for(const [swing,side,bend,pitch,turn] of guards){
+   arm.rotation.set(swing,0,side);elbow.rotation.set(bend,0,0);
+   w.rotation.set(pitch,turn,0,'YXZ');
+   if(!gripBlocked(h))break
+  }
+ }
+ const camGoal=vec(),look=vec(),lensDir=vec(),sight=vec(),cameraSolids=[];
+ // Sweep a padded sightline. Point samples miss thin rails and a fixed
+ // minimum zoom can push the camera through the very wall it hit.
+ function nearLens(origin,range,people=true){
+  cameraSolids.length=0;
+  for(const o of obstacles)if(gapSq(origin.x,origin.z,o)<(range+o.r+.4)**2)cameraSolids.push(o);
+  if(people)for(const obj of actors.values()){
+   const body=obj.userData.collider;
+   if(body&&dist(body,origin)<range+1)cameraSolids.push(body)
+  }
+ }
+ function safeArm(origin,dir,range){
+  const pad=clamp(camera.near*(1+camera.aspect),.18,.28);
+  for(const o of cameraSolids){
+   const x=o.x-origin.x,z=o.z-origin.z;
+   let lo=0,hi=range;
+   if(o.r){
+    const a=dir.x**2+dir.z**2,b=x*dir.x+z*dir.z,c=x*x+z*z-(o.r+pad)**2;
+    if(a<1e-9){if(c>0)continue}
+    else{
+     const disc=b*b-a*c;if(disc<0)continue;
+     const s=Math.sqrt(disc);lo=Math.max(lo,(b-s)/a);hi=Math.min(hi,(b+s)/a)
+    }
+   }else{
+    const w=o.hx+pad,h=o.hz+pad;
+    if(Math.abs(dir.x)<1e-8){if(Math.abs(x)>w)continue}
+    else{
+     const t=x/dir.x,d=w/Math.abs(dir.x);lo=Math.max(lo,t-d);hi=Math.min(hi,t+d)
+    }
+    if(Math.abs(dir.z)<1e-8){if(Math.abs(z)>h)continue}
+    else{
+     const t=z/dir.z,d=h/Math.abs(dir.z);lo=Math.max(lo,t-d);hi=Math.min(hi,t+d)
+    }
+   }
+   if(lo>hi)continue;
+   const bottom=(o.bottom??-Infinity)-pad-origin.y,top=o.top+pad-origin.y;
+   if(Math.abs(dir.y)<1e-8){if(bottom>0||top<0)continue}
+   else{
+    const t=bottom/dir.y,u=top/dir.y;
+    lo=Math.max(lo,Math.min(t,u));hi=Math.min(hi,Math.max(t,u))
+   }
+   if(lo<=hi)range=Math.max(0,lo-.022)
+  }
+  for(let k=.14;k<range+.14;k+=.14){
+   const d=Math.min(range,k);
+   if(origin.y+d*dir.y<floorAt(origin.x+d*dir.x,origin.z+d*dir.z)+.32)return Math.max(0,d-.15)
+  }
+  return range
+ }
  function cameraStep(dt){
   const rate=1-Math.exp(-dt*s.controls.smoothing);
   game.viewYaw+=(yaw-game.viewYaw)*rate;game.viewTilt+=(tilt-game.viewTilt)*rate;
   game.kick*=Math.exp(-dt*18);
-  focusPoint.lerp(aim.copy(velocity).clampLength(0,5).multiplyScalar(.123).add(pos),1-Math.exp(-dt*16));
+  focusPoint.lerp(aim.copy(velocity).clampLength(0,Math.min(open.stride??5,5)).multiplyScalar(.123).add(pos),1-Math.exp(-dt*16));
   if(open.overlook){
    const a=game.viewYaw,h=game.viewTilt;
    camera.position.set(-18.3,height(-19,-9)+2.92+(s.zoom-7.8)*.41,-9.2);
@@ -4923,26 +5196,65 @@ const frontier=horizon?(()=>{
    const up=Math.min(1.29,Math.atan2(h+.62-look.y,d));
    if(up>Math.asin(camGoal.y))camGoal.set(sin(a)*cos(up),sin(up),cos(a)*cos(up))
   }
-  const nearby=obstacles.filter(o=>dist(o,pos)<length+3);
-  for(let l=.75;l<length;l+=.31){
-   const x=look.x+l*camGoal.x,z=look.z+l*camGoal.z,y=look.y+l*camGoal.y;
-   if(y<floorAt(x,z)+.28||nearby.some(o=>y<o.top&&Math.hypot(o.x-x,o.z-z)<o.r+.25)||
-      caves.some(([u,v])=>Math.abs(x-u)<2.6&&Math.abs(z-v)<4&&y>height(u,v)+2.65&&y<height(u,v)+5.8)){
-    length=Math.max(1.18,l-.34);break
+  nearLens(pos,length+2);
+  // Do not let the movement lead move the pivot into the wall.
+  sight.copy(pos);sight.y+=1.2;
+  const lead=lensDir.subVectors(look,sight).length();
+  if(lead>.001&&safeArm(sight,lensDir.normalize(),lead)<lead)look.copy(sight);
+  let room=safeArm(look,camGoal,length);
+  const minimum=Math.min(length,lens?.82:2.48);
+  const avoiding=room<minimum;
+  if(avoiding){
+   // Raise the boom over low obstacles. Under an eave, pivot along the
+   // closest clear side, keeping the player's input yaw unchanged.
+   for(const lift of [.68,.96,1.19]){
+    if(lift<=Math.asin(camGoal.y))continue;
+    lensDir.set(sin(a)*cos(lift),sin(lift),cos(a)*cos(lift));
+    const d=safeArm(look,lensDir,length);
+    if(d>room){camGoal.copy(lensDir);room=d}
+    if(room>=minimum)break
+   }
+   if(room<minimum)for(let i=1;i<=10;i++){
+    const turn=i*pi/10;
+    for(const side of [1,-1]){
+     lensDir.set(sin(a+turn*side),.38,cos(a+turn*side)).normalize();
+     const d=safeArm(look,lensDir,length);
+     if(d>room){camGoal.copy(lensDir);room=d}
+    }
+    if(room>=minimum)break
+   }
+   if(room<minimum){
+    lensDir.set(sin(a)*.086,1,cos(a)*.086).normalize();
+    const d=safeArm(look,lensDir,length);
+    if(d>room){camGoal.copy(lensDir);room=d}
    }
   }
-  open.distance=Math.min(length,open.distance+dt*10);
+  // Ease out of a detour only through safe space. Never interpolate
+  // across a wall when the clear side changes.
+  if(!open.boom)open.boom=camGoal.clone();
+  if((avoiding||open.avoid)&&!quiet()&&open.boom.dot(camGoal)>.05&&open.boom.dot(camGoal)<.99999){
+   lensDir.copy(open.boom).lerp(camGoal,1-Math.exp(-dt*15)).normalize();
+   const d=safeArm(look,lensDir,length);
+   if(d>=minimum){camGoal.copy(lensDir);room=d}
+  }
+  open.avoid=avoiding?.26:Math.max(0,(open.avoid||0)-dt);
+  open.boom.copy(camGoal);
+  open.distance=Math.min(room,open.distance+dt*10);
   camera.position.copy(look).addScaledVector(camGoal,open.distance);
-  camera.position.y=Math.max(camera.position.y,floorAt(camera.position.x,camera.position.z)+.51);
   camera.lookAt(look);camera.updateMatrixWorld()
  }
  // Plot on a small, local grid. Re-evaluate when the next group of trees streams in.
  function trail(to){
   const cells=new Map(),blocked=new Set(),last=pos.clone();
-  for(const o of obstacles){
-   const r=o.r+.66;
-   for(let x=Math.ceil(o.x-r);x<=o.x+r;x++)for(let z=Math.ceil(o.z-r);z<=o.z+r;z++)
-    if((x-o.x)**2+(z-o.z)**2<r*r)blocked.add(x*512+z)
+  const solids=obstacles.slice();
+  for(const obj of actors.values())if(obj.userData.collider)solids.push(obj.userData.collider);
+  for(const o of solids){
+   const r=o.r+.52,w=(o.hx||0)+r,h=(o.hz||0)+r;
+   for(let x=Math.ceil(o.x-w);x<=o.x+w;x++)for(let z=Math.ceil(o.z-h);z<=o.z+h;z++){
+    if(gapSq(x,z,o)>=r*r)continue;
+    const y=Math.max(-.53,floorAt(x,z));
+    if(y<o.top&&!(y+bodyHeight<=o.bottom))blocked.add(x*512+z)
+   }
   }
   const candidates=[];
   function consider(x,z,parent,step){
@@ -4977,7 +5289,7 @@ const frontier=horizon?(()=>{
   if(walk.lengthSq()>.01||game.sprint){path=[];return}
   if(!path.length)return;
   const target=path.at(-1);
-  if(dist(target,pos)<1.24){path=[];return}
+  if(dist(target,pos)<1.24||active===target&&dist(target,pos)<1.85){path=[];return}
   while(path.length>1&&dist(path[0],pos)<.52){path.shift();open.best=Infinity;open.stuck=0}
   const q=path[0],d=dist(pos,q);
   if(open.best>d+.15){open.best=d;open.stuck=0}
@@ -5499,7 +5811,7 @@ const frontier=horizon?(()=>{
   attention(h,game.t,dt);
   adventurePose(h,game.t,open.gait,game.run,false,0,0);
   const r=clamp(s.zoom*.72,3.3,6),pitch=clamp(tilt,.18,.71);
-  camera.position.set(clamp(v.x+sin(yaw)*r,-4.4,4.4),1.4+sin(pitch)*r,Math.max(-3.62,v.z+cos(yaw)*r*cos(pitch)));
+  camera.position.set(clamp(v.x+sin(yaw)*r,-3.36,3.36),1.4+sin(pitch)*r,Math.max(-2.53,v.z+cos(yaw)*r*cos(pitch)));
   camera.lookAt(v.x,1.21,v.z-.76);camera.updateMatrixWorld();
   $('action').hidden=false;text($('action'),label('use')+(v.z>3.03?' · 返回户外':v.z<1.29?' · 阅读手稿':' · 探索房间'));
   text($('area'),open.room==='vault'?'地下档案室':'杂货铺');
@@ -5574,14 +5886,20 @@ const frontier=horizon?(()=>{
   const k=quiet()?1:step01(0,1400,t-shot.time),f=shot.focus;
   if(!open.room){
    const anchor=partner?.position||f;
-   const dx=pos.x-anchor.x,dz=pos.z-anchor.z,dist=Math.hypot(dx,dz)||1;
+   const dx=pos.x-anchor.x,dz=pos.z-anchor.z;
    const mx=anchor.x+dx*.45,mz=anchor.z+dz*.45;
    const r=5.1-.61*k;
-   let side=1;
-   if(obstacles.some(o=>Math.hypot(o.x-(mx+dz/dist*3.5),o.z-(mz-dx/dist*3.5))<o.r+1.15))side=-1;
-   camera.position.set(mx+side*dz/dist*r,f.y+.87-k*.22,mz-side*dx/dist*r);
-   if(dist<.18)camera.position.set(mx+2.3,f.y+1,mz+4);
-   camera.lookAt(mx,f.y-.47,mz);
+   look.set(mx,f.y-.19,mz);nearLens(look,r+1,false);
+   const a=dx*dx+dz*dz<.032?.52:Math.atan2(dz,-dx);
+   let room=-1;
+   for(const angle of [a,a+pi,a+.71,a-.71,a+pi+.71,a+pi-.71]){
+    lensDir.set(sin(angle)*r,1.06-k*.22,cos(angle)*r);
+    const length=lensDir.length(),d=safeArm(look,lensDir.normalize(),length);
+    if(d>room){room=d;camGoal.copy(lensDir)}
+    if(room>=length-.01)break
+   }
+   camera.position.copy(look).addScaledVector(camGoal,room);
+   camera.lookAt(look);
    const rig=partner?.userData.rig;
    if(rig){rig.head.rotation.z=.07*sin(t*.003);rig.arms[0].rotation.x=-.8*sin(pi*k)}
   }else{
@@ -5921,7 +6239,8 @@ const frontier=horizon?(()=>{
   for(const d of [-1,1])for(let i=0;i<=6;i++){
    const x=1.56*d,z=176+i*2,y=walkY(z);
    k.tube(oak,x,y*.5-.48,z,.108,y+2.85,.088);k.tube(copper,x,y+.92,z,.143,.155);
-   if(i!==0&&i!==6)c.solids.push({x,z,r:.082,top:y+.96});
+   if(i<6)span(c,x,z+1,.104,1,walkY(z+1)+.98);
+   if(i%3===0)c.solids.push({x,z,r:.157,top:y+2.34});
    if(i<6)for(const offset of [-.31,.42,.83])k.rod(offset<0?oak:rail,[x,y+offset,z],[x,walkY(z+2)+offset,z+2],offset<0?.138:.06);
    if(i%3===0){
     k.tube(oak,x,y+1.34,z,.067,1,.06);
@@ -5931,11 +6250,12 @@ const frontier=horizon?(()=>{
    }
   }
   const wheel=new Craft(),x=5.6,z=182,h=2.85;
+  span(c,x,z,3.02,.65,h+3.11);
+  for(const d of [-1,1])span(c,x,z+d*.97,1.35,.17,h+.35);
   for(const d of [-1,1]){
    const q=z+d*.97;
    for(const s of [-1,1])k.rod(oak,[x+s*1.64,-1.9,q],[x,h+.35,q],.176,.134);
    k.box(oak,x,h-.26,q,2.44,.19,.22);k.box(gold,x,h,q,.66,.61,.21);
-   c.solids.push({x,z:q,r:.57,top:h+.45})
   }
   k.rod(oak,[x,h,z-1.42],[x,h,z+1.42],.19);
   for(let i=0;i<18;i++){
@@ -5993,6 +6313,7 @@ const frontier=horizon?(()=>{
      c.solids.push({x:a,z,r:.09,top:y+.36})
     }
     k.rod(oak,[x-2.64,y,z],[x+2.64,y,z],.045);
+    span(c,x,z,2.64,.083,y+.06);
     for(let i=-2;i<=2;i++){
      const a=x+i*.97,h=1.29+.31*cos(i+x),ink=i===0?jade:i%2?cream:0xf5b55e;
      k.box(ink,a,y-h*.48,z,.836,h,.033,0,.02,.09);
@@ -6034,6 +6355,7 @@ const frontier=horizon?(()=>{
     for(let j=0;j<6;j++)k.tube(j%2?gold:jade,x,h-1.34*j,z,.55+.074*j,.19);
     k.rod(jade,[x,h,z],[0,h,z],.182);c.solids.push({x,z,r:.84,top:h+.21})
    }
+   span(c,0,253.62,3.68,.39,h+3.68,h-3.68);
    const sails=new Craft();
    for(let i=0;i<12;i++){
     const a=i*turn/12,b=a+turn/12,pt=(u,r)=>[r*sin(u),r*cos(u),0];
