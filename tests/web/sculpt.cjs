@@ -30,29 +30,53 @@ const key='dchat.horizon.v1',out=process.env.TIDES_SHOTS;
  }));
  assert.equal(portraits.length,5);
  assert.equal(new Set(portraits).size,5);
- const lens=p.locator('#portraitLens');
- const distance=(await read()).zoom;
- for(const [i,name] of ['绯梨','汐音','青芒','琥桃','霁舟'].entries()){
-  await press(String(i+1));await wait(340);
-  assert.ok((await p.innerText('#squad .selected')).includes(name));
-  await shot('member'+i);
-  // Exercise each rig with both the blink and the hair morph enabled.
-  // Decode the real exported image rather than accepting a download name.
-  await press('p');await lens.click();await wait(830);
-  await shot('portrait'+i);
+ const lens=p.locator('#portraitLens'),mood=p.locator('#portraitMood');
+ async function exportPhoto(name){
   const ready=p.waitForEvent('download');await p.click('#snapshot');
   const file=await ready;
   assert.equal(await file.failure(),null);
   const chunks=[];
   for await(const chunk of await file.createReadStream())chunks.push(chunk);
   const png=Buffer.concat(chunks).toString('base64');
-  const size=await p.evaluate(async data=>{
+  const result=await p.evaluate(async data=>{
    const img=new Image();img.src='data:image/png;base64,'+data;
-   await img.decode();return [img.naturalWidth,img.naturalHeight]
+   await img.decode();
+   // The lens centres the head. Count the dark, warm mouth interior
+   // in the rendered crop to catch a missing morph or a blank canvas.
+   const crop=document.createElement('canvas');crop.width=80;crop.height=70;
+   const ctx=crop.getContext('2d');ctx.drawImage(img,460,378,80,70,0,0,80,70);
+   const rgba=ctx.getImageData(0,0,80,70).data;
+   let ink=0;
+   for(let i=0;i<rgba.length;i+=4){
+    if(rgba[i]>rgba[i+1]+22&&rgba[i+1]<112&&rgba[i+2]<150&&rgba[i+3]===255)ink++
+   }
+   return {size:[img.naturalWidth,img.naturalHeight],ink}
   },png);
-  assert.deepEqual(size,[1000,660],name);
+  assert.deepEqual(result.size,[1000,660],name);
+  return result.ink
+ }
+ const distance=(await read()).zoom;
+ for(const [i,name] of ['绯梨','汐音','青芒','琥桃','霁舟'].entries()){
+  await press(String(i+1));await wait(340);
+  assert.ok((await p.innerText('#squad .selected')).includes(name));
+  await shot('member'+i);
+  await press('p');assert.equal(await mood.isVisible(),false);
+  await lens.click();await wait(830);
+  assert.equal(await mood.innerText(),'神态 · 自然');
+  await shot('portrait'+i);
+  const resting=await exportPhoto(name);
+  await mood.click();await wait(465);
+  assert.equal(await mood.innerText(),'神态 · 欢笑');
+  await shot('laugh'+i);
+  const smiling=await exportPhoto(name);
+  assert.ok(smiling>resting+120,name+' mouth pixels '+resting+' -> '+smiling);
+  if(!i)for(const next of ['专注','远望','自然']){
+   await mood.click();await wait(500);
+   assert.equal(await mood.innerText(),'神态 · '+next);
+   await shot('expression-'+next)
+  }
   await p.click('#returnPhoto');await wait(320);
-  assert.equal(await lens.count(),0)
+  assert.equal(await lens.count(),0);assert.equal(await mood.count(),0)
  }
  await press('1');await p.keyboard.down('s');
  try{
@@ -68,6 +92,7 @@ const key='dchat.horizon.v1',out=process.env.TIDES_SHOTS;
  await p.mouse.move(454,272);await p.mouse.wheel(0,240);await wait(450);
  await lens.click();
  assert.equal(await lens.getAttribute('aria-pressed'),'false');
+ assert.equal(await mood.isVisible(),false);
  await lens.click();await wait(760);
  const download=p.waitForEvent('download');await p.click('#snapshot');
  const photo=await download;assert.equal(await photo.failure(),null);
@@ -80,5 +105,8 @@ const key='dchat.horizon.v1',out=process.env.TIDES_SHOTS;
  await lens.click();await wait(740);await shot('portrait-mobile');
  const a=await lens.boundingBox(),bSave=await p.locator('#snapshot').boundingBox();
  assert.ok(a.y+a.height<bSave.y);
- await p.click('#returnPhoto');assert.equal(await lens.count(),0);
- assert.deepEqual(errors,[]);console.log('PASS portraits, team switching, jump, close-ups and photo export')}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})
+ const m=await mood.boundingBox();
+ assert.ok(a.x+a.width<m.x&&m.x+m.width<=375&&m.y+m.height<bSave.y);
+ await mood.click();await wait(400);await shot('laugh-mobile');
+ await p.click('#returnPhoto');assert.equal(await lens.count(),0);assert.equal(await mood.count(),0);
+ assert.deepEqual(errors,[]);console.log('PASS portraits, expression renders, team switching, jump, close-ups and photo export')}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})
