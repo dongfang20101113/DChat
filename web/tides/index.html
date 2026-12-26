@@ -4509,6 +4509,7 @@ const frontier=horizon?(()=>{
   if(!pool.has(kind))pool.set(kind,[]);pool.get(kind).push(obj)
  }
  function isHere(p){
+  if(p.id==='tidewheel'&&s.fight?.site===p.id)return false;
   if(p.id==='scribe'&&s.answer===2)return false;
   if(p.chapter>=4&&!s.done.threshold)return false;
   if(p.id==='threshold'&&!s.done.scribe)return false;
@@ -4604,10 +4605,17 @@ const frontier=horizon?(()=>{
  }
  function encounter(p){
   s.fight={kind:'horizon',site:p.id,mobs:[]};
-  if(p.id==='tidewheel')s.fight.pulse={start:s.time,wave:-1,hit:false};
+  const sluice=p.id==='tidewheel';
+  if(sluice)s.fight.pulse={start:s.time,wave:-1,hit:false};
   closePanel();path=[];game.safe=.85;game.sprint=0;
-  const rows=(p.id==='tidewheel'?[5,4,3,1]:p.id==='warden'?[5,3,4]:p.id==='heart'?[5,1,3]:[0,1,3]).map((id,i)=>{
-   const x=p.x+sin(i*2.1)*3.5,z=p.z-cos(i*2.1)*3.5,h=id===5?(p.id==='tidewheel'?880:p.id==='warden'?740:522):id===3?118:68;
+  // The round court has room to centre the formation on the player. Keep
+  // the warden ahead, the shortest enemy behind and the camera axis clear.
+  const lineup=sluice?[5,4,1,3]:p.id==='warden'?[5,3,4]:p.id==='heart'?[5,1,3]:[0,1,3];
+  const origin=sluice?pos:p,start=sluice?.51-game.viewYaw:0;
+  const rows=lineup.map((id,i)=>{
+   const angle=start+turn*i/lineup.length;
+   const x=origin.x+sin(angle)*3.5,z=origin.z-cos(angle)*3.5;
+   const h=id===5?(sluice?880:p.id==='warden'?740:522):id===3?118:68;
    return [id,x,z,h,h]
   });
   spawnEnemies(rows);toast(p.id==='tidewheel'?'岁轮巡卫 · 堰门守':p.id==='warden'?'天镜巡卫 · 缄默者':p.id==='heart'?'巡卫 · 星轨守望者':'击退遗迹守卫')
