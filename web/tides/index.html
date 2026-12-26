@@ -3218,17 +3218,39 @@ const frontier=horizon?(()=>{
   {name:'月眠森林',north:-Infinity,grass:0x479585,tree:0x245d68,ink:'#b5c1ff',fog:0x91b4d2,track:'沉月庭'},
   {name:'晞盐海湾',grass:0x81c79b,ink:'#a3ffe4',fog:0x9de3ec,track:'回帆埠'},
   {name:'赭铃台地',grass:0xd4a34d,ink:'#ffc47d',fog:0xffdebc,track:'落铃驿'},
-  {name:'天镜高原',grass:0x899ed0,ink:'#c4caff',fog:0xb3cdef,track:'极星台'}
+  {name:'天镜高原',grass:0x899ed0,ink:'#c4caff',fog:0xb3cdef,track:'极星台'},
+  {name:'灯穗泽',grass:0xc9ba58,ink:'#ffdc86',fog:0xffdeb5,track:'抄纸坊'},
+  {name:'青瓷岬',grass:0x50aa9e,ink:'#abf2ff',fog:0x9cdedc,track:'听潮窑'}
  ];
- const region=z=>z>=117?5:z>=81?4:z>33?3:regions.findIndex(a=>z>a.north);
+ // Keep zone numbers, beacon indices and save keys stable when extending the coast.
+ const southCoast=261,southLimit=southCoast+8,chartNorth=-132,chartHeight=southLimit+7-chartNorth;
+ const region=z=>z>=207?7:z>=155?6:z>=117?5:z>=81?4:z>33?3:regions.findIndex(a=>z>a.north);
  const step01=(a,b,t)=>{const q=clamp((t-a)/(b-a),0,1);return q*q*(3-2*q)};
  const bell=(u,v)=>Math.exp(-u*u-v*v);
- const road=z=>3.8*sin((z+6)*.112)*step01(-6,-27,z);
+ const road=z=>z>151?2.8*sin((z-151)*pi/31)*step01(164,175,z)*step01(181,175,z)
+    -3.8*step01(189,207,z)*step01(223,207,z):3.8*sin((z+6)*.112)*step01(-6,-27,z);
  const brook=z=>11+5*sin(.16*z);
  const cliff=(x,z)=>step01(0,1,(x-16)*.58)*step01(-34,-42,z)*step01(-70,-59,z);
+ const channelZ=x=>182+1.72*sin(.235*x)*step01(2,9,Math.abs(x));
+ const onWalk=(x,z)=>Math.abs(x)<1.47&&Math.abs(z-182)<=6;
+ const walkY=z=>1.86+.38*cos((z-182)*pi/6);
+ const courtGap=(x,z)=>Math.hypot(x,z-239);
+ // A river cut across the paper marsh and a fired-clay ridge around a level arena.
+ function cape(x,z){
+  const hill=step01(197,219,z),shelf=step01(217,233,z);
+  const rim=step01(8,22,Math.abs(x)+1.8*sin(z*.27));
+  let y=1.46+hill*4.4+shelf*3.3+.19*sin(.32*x+z*.29)*cos(.23*z);
+  y+=rim*(.71*sin(x*.29+z*.27)+.63*cos(z*.63)+hill*(.85+2*sin(.3*x)));
+  y+=5.1*bell((x+23)/7,(z-166)/6)+4.5*bell((x-24)/6,(z-197)/7);
+  y-=2.7*bell((x-23)/8,(z-168)/7)+2.65*bell((x+22)/8,(z-193)/6);
+  y-=(y+1.4)*step01(5.2,2.14,Math.abs(z-channelZ(x)));
+  y+=6.2*bell((x-23)/6,(z-232)/9)+4.5*bell((x+16)/7,(z-246)/6);
+  y-=15*bell((x+27)/8,(z-226)/10)+12*bell((x-26)/7,(z-253)/7);
+  return y+(9.18-y)*step01(12,7.6,courtGap(x,z))
+ }
  // The same continuous field drives tessellation, physics, navigation and the map.
  function mainland(x,z){
-  const rim=Math.max(Math.abs(x)-36+3*sin(z*.18),47-z+.13*x+2*cos(x*.21),z-153+2*sin(x*.22));
+  const rim=Math.max(Math.abs(x)-36+3*sin(z*.18),47-z+.13*x+2*cos(x*.21),z-southCoast+2*sin(x*.22));
   const sea=step01(-5,7,rim),rise=step01(68,92,z),high=step01(106,129,z);
   const ledge=step01(9,19,Math.abs(x)+2*sin(z*.19));
   const mesa=step01(72,85,z)*step01(119,105,z)*ledge;
@@ -3239,6 +3261,7 @@ const frontier=horizon?(()=>{
   y-=4*bell((x-19)/7,(z-64)/7)+13*bell((x+19)/9,(z-132)/10);
   const court=step01(11,6,Math.hypot(x,z-136));
   y+=(10.4-y)*court;
+  if(z>146)y+=(cape(x,z)-y)*step01(146,166,z);
   return (1-sea)*y-2.7*sea
  }
  function basin(x,z){
@@ -3269,7 +3292,11 @@ const frontier=horizon?(()=>{
   ['home',-8,56,0],['home',-15,53,2],['home',8,57,0],['tower',-22,61,0],
   ['home',-9,65,1],['home',11,71,2],['mill',24,74,1],
   ['home',-9,91,1],['home',10,95,1],['home',17,89,0],['mill',-22,98,2],
-  ['home',-11,105,1],['home',-18,108,1],['arch',0,114,0],['home',9,124,2],['home',15,120,0]
+  ['home',-11,105,1],['home',-18,108,1],['arch',0,114,0],['home',9,124,2],['home',15,120,0],
+  ['home',10,164,1],['hall',-7,163,0],['home',-16,169,2],['mill',-24,166,0],
+  ['home',-10,189,0],['shop',9,194,1],['home',15,198,1],['tower',24,197,0],
+  ['home',-11,211,2],['hall',11,211,2],['home',17,215,0],['home',-15,218,0],
+  ['arch',-1,225,0],['tower',23,232,2],['home',-16,249,2]
  ];
  // Keep the full width of the foundation on the same footing, with a soft apron.
  const pads=facilities.filter(f=>['shop','home','hall','mill','tower'].includes(f[0])).map(([,x,z])=>({x,z,y:basin(x,z)}));
@@ -3281,7 +3308,7 @@ const frontier=horizon?(()=>{
   }
   return original
  }
- const caves=[[-24,-15],[26,-5],[-25,-44],[25,-58],[-19,-86],[20,-108],[-26,-110],[25,-78],[-24,70],[24,101],[22,128]];
+ const caves=[[-24,-15],[26,-5],[-25,-44],[25,-58],[-19,-86],[20,-108],[-26,-110],[25,-78],[-24,70],[24,101],[22,128],[-25,174],[25,210],[-19,237]];
  const points=[],byId=new Map();
  function site(id,kind,name,x,z,extra={}){
   const a={id,kind,name,x,z,zone:region(z),y:height(x,z),...extra};points.push(a);byId.set(id,a);return a
@@ -3290,13 +3317,14 @@ const frontier=horizon?(()=>{
   ['风笺港',-3,4],['旧灯塔',-12,10],['云鸥台',-21,-8],['螺纹门',0,-22],
   ['风车岭',-9,-35],['白羽崖',19,-49],['谷仓',-22,-57],['风眼',2,-70],
   ['青苔渡',-2,-80],['溪东村',21,-92],['月影潭',-15,-97],['沉月庭',0,-114],
-  ['回帆埠',-3,50],['潮汐盐湖',16,57],['落铃驿',-4,93],['风蚀岗',-23,108],['星垂径',3,121],['极星台',-6,143]
+  ['回帆埠',-3,50],['潮汐盐湖',16,57],['落铃驿',-4,93],['风蚀岗',-23,108],['星垂径',3,121],['极星台',-6,143],
+  ['抄纸坊',-3,166],['雁足渡',2.4,190],['听潮窑',-5,216],['白帆台',-7,251]
  ];
  anchors.forEach(([n,x,z],i)=>site('b'+i,'beacon',n,x,z));
  const actions=[
   ['letter','folk','领航员 · 阿棠',1.7,1],['lamp','seal','失色日晷',0,-11],['draft','seal','逆风之眼',0,-39],
   ['leaf','seal','眠枝古道',0,-84],['heart','seal','织光石环',0,-107],['end','seal','归航星盘',0,-111],
-  ['shop','market','港湾杂货铺',5.3,.08],['bench','camp','星火营地',-3,-3],['gust','vent','升空花',-3,-57],['bivouac','camp','落铃营火',5,98]
+  ['shop','market','港湾杂货铺',5.3,.08],['bench','camp','星火营地',-3,-3],['gust','vent','升空花',-3,-57],['bivouac','camp','落铃营火',5,98],['kilnFire','camp','窑边营火',-8,220]
  ];
  actions.forEach(row=>site(...row));
  const journey=[
@@ -3315,20 +3343,22 @@ const frontier=horizon?(()=>{
  ];
  trials.forEach(([x,z,seq],i)=>site('r'+i,'seal',['曙光棱镜','织风石','眠叶碑'][i%3],x,z,{seq,dark:i>=12&&i<20&&i%2===0,high:i===7}));
  ['0','1','2','012'].forEach((seq,i)=>byId.get(journey[i+1][0]).seq=seq);
- caves.forEach(([x,z],i)=>site('c'+i,'cave',['回音窟','琉璃洞','落羽窟','石帆洞','苔井','沉星洞','鹿角窟','银杏洞','盐晶窟','赭石洞','星屑洞'][i],x,z-2));
- const views=[[-19,-9],[29,3],[-13,12],[18,-46],[-17,-57],[4,-56],[4,-74],[-19,-96],[6,-110],[19,-102],[-19,60],[24,87],[-11,136]];
- views.forEach(([x,z],i)=>site('v'+i,'view',['百帆远眺','螺旋海岸','曜石灯塔','白羽高地','双生风轮','折风峡','落日拱门','雾上之森','月冠古树','镜中天','归帆万里','千层晚照','倒悬月湖'][i],x,z));
+ caves.forEach(([x,z],i)=>site('c'+i,'cave',['回音窟','琉璃洞','落羽窟','石帆洞','苔井','沉星洞','鹿角窟','银杏洞','盐晶窟','赭石洞','星屑洞','桑皮窟','匣钵洞','风笛岩'][i],x,z-2));
+ const views=[[-19,-9],[29,3],[-13,12],[18,-46],[-17,-57],[4,-56],[4,-74],[-19,-96],[6,-110],[19,-102],[-19,60],[24,87],[-11,136],[-21,162],[21,194],[22,228],[-14,246]];
+ views.forEach(([x,z],i)=>site('v'+i,'view',['百帆远眺','螺旋海岸','曜石灯塔','白羽高地','双生风轮','折风峡','落日拱门','雾上之森','月冠古树','镜中天','归帆万里','千层晚照','倒悬月湖','金穗千畦','渡口烟霞','窑火入海','南岬白帆'][i],x,z));
  const commissions=[
   ['邮差','找回灯塔的影子','v2'],['陶工','循海岸寻找釉色','v1'],['观星人','记录第一束光','r0'],['小渔','寻回洞中的漂流瓶','c0'],['画师','登云鸥台写生','v0'],
   ['驯风师','开启升空花','gust'],['守望人','飞抵白羽高地','v3'],['谷仓主','寻找风轮的旧齿轮','c2'],['笛匠','聆听折风峡','v5'],['旅人','激活双风石','r11'],
   ['巡林人','寻访苔井','c4'],['小照','记录古树的年轮','v8'],['守夜人','夜读曙光棱镜','r12'],['渡工','点亮溪东村','b9'],['鹿使','拜访鹿角窟','c6'],
-  ['盐工','到盐晶窟取一片旧船的盐霜','c8'],['铜铃匠','登上千层崖描下晚霞','v11'],['织星人','在月湖边记录倒悬的星图','v12']
+  ['盐工','到盐晶窟取一片旧船的盐霜','c8'],['铜铃匠','登上千层崖描下晚霞','v11'],['织星人','在月湖边记录倒悬的星图','v12'],
+  ['晒纸人','去桑皮窟找压纸的旧木牌','c11'],['摆渡学徒','到东坡记下渡口烟霞','v14'],
+  ['窑医','在匣钵洞捡回带指纹的瓷片','c12'],['缝帆师','登上南岬白帆记下风向','v16']
  ];
- [[-4,0],[9,0],[9,6],[-25,4],[-6,-6.4],[-8,-33],[5,-44],[-24,-50],[-5,-52],[4,-68],[-4,-87],[0,-97],[16,-94],[23,-94],[-18,-108],[-11,58],[10,99],[7,127]].forEach(([x,z],i)=>site('q'+i,'folk',commissions[i][0],x,z,{task:i}));
- const stashes=[[-23,1],[-7,9],[18,-5],[23,-10],[-16,-16],[6,-17],[-8,-25],[24,-27],[-16,-29],[7,-34],[-5,-38],[22,-42],[-29,-48],[2,-50],[28,-54],[-11,-61],[-19,-65],[15,-67],[27,-72],[-27,-74],[15,-80],[-6,-85],[27,-88],[-27,-92],[18,-97],[3,-99],[-23,-102],[24,-104],[1,-117],[-8,-111],[-31,-4],[-22,-23],[-16,56],[26,68],[9,77],[-26,92],[14,85],[-15,102],[28,110],[16,125],[-12,122],[-23,144],[24,141],[6,150]];
+ [[-4,0],[9,0],[9,6],[-25,4],[-6,-6.4],[-8,-33],[5,-44],[-24,-50],[-5,-52],[4,-68],[-4,-87],[0,-97],[16,-94],[23,-94],[-18,-108],[-11,58],[10,99],[7,127],[-6,170],[7,197],[15,212],[-10,253]].forEach(([x,z],i)=>site('q'+i,'folk',commissions[i][0],x,z,{task:i}));
+ const stashes=[[-23,1],[-7,9],[18,-5],[23,-10],[-16,-16],[6,-17],[-8,-25],[24,-27],[-16,-29],[7,-34],[-5,-38],[22,-42],[-29,-48],[2,-50],[28,-54],[-11,-61],[-19,-65],[15,-67],[27,-72],[-27,-74],[15,-80],[-6,-85],[27,-88],[-27,-92],[18,-97],[3,-99],[-23,-102],[24,-104],[1,-117],[-8,-111],[-31,-4],[-22,-23],[-16,56],[26,68],[9,77],[-26,92],[14,85],[-15,102],[28,110],[16,125],[-12,122],[-23,144],[24,141],[6,150],[29,157],[13,172],[-18,178],[-26,203],[19,189],[-8,205],[26,218],[-17,213],[14,233],[-24,244],[12,255],[2,258]];
  stashes.forEach(([x,z],i)=>site('x'+i,'chest','微光宝匣',x,z));
  // Local encounters are triggered by proximity and have active-play deadlines.
- const hunts=[['失散的邮袋',-16,1],['谷口伏击',-10,-54],['沉月守夜',-12,-100],['盐湖来客',16,70],['驿路残响',-14,87],['坠星之夜',-9,124]];
+ const hunts=[['失散的邮袋',-16,1],['谷口伏击',-10,-54],['沉月守夜',-12,-100],['盐湖来客',16,70],['驿路残响',-14,87],['坠星之夜',-9,124],['冲走的纸舟',17,162],['夜渡芦花',-17,203],['窑背的脚印',13,245]];
  hunts.forEach(([title,x,z],i)=>site('e'+i,'hunt',title,x,z));
  const weather=['晴朗','多云','降雨','薄雾'];
  const climate={rain:0,cloud:0,mist:0};
@@ -3344,7 +3374,7 @@ const frontier=horizon?(()=>{
   for(const key of [saved,saved+'.backup'])try{
    const a=JSON.parse(localStorage.getItem(key));
    if(a?.version===1&&Number.isInteger(a.unit)&&a.unit>=0&&a.unit<a.party&&
-    Math.abs(a.x)<=47&&a.z>=-130&&a.z<=161&&a.zoom>=3&&a.zoom<=13&&a.hp instanceof Array&&
+    Math.abs(a.x)<=47&&a.z>=-130&&a.z<=southLimit&&a.zoom>=3&&a.zoom<=13&&a.hp instanceof Array&&
     (!a.pin||[a.pin.x,a.pin.z].every(Number.isFinite))&&[.55,1].includes(a.effort)&&
     [a.x,a.z,a.time,a.yaw,a.dust,a.stars,a.zoom].every(Number.isFinite)&&
     [a.done,a.accepted,a.seen].every(o=>o&&typeof o==='object')&&Number.isInteger(a.step)&&a.step>=0&&a.step<=6&&
@@ -3587,7 +3617,8 @@ const frontier=horizon?(()=>{
    }
   }
   dressLandscape(c,k,inside,X,Z);
-  if(Z>=32)dressShore(c,k,inside);
+  if(Z>=32&&Z<=147)dressShore(c,k,inside);
+  if(Z>=144)dressDelta(c,k,inside,X,Z);
   if(inside(0,0)){
    for(let d of [-1,1]){
     for(let a=0;a<3;a++){
@@ -3604,10 +3635,10 @@ const frontier=horizon?(()=>{
    }
   }
   if(k.pos.length)k.bake(c.root,wallMat);
-  const forest=Z< -68||Z>=112,stand=new Craft();
+  const forest=Z< -68||Z>=112&&Z<160,stand=new Craft();
   for(let n=0;n<(forest?41:14);n++){
    const x=X+seeded(i,j,n+10)*16,z=Z+seeded(j+2,i,n+65)*16,y=height(x,z),v=seeded(x,z);
-   if(z>118&&Math.hypot(x,z-136)<11.7)continue;
+   if(z>118&&(Math.hypot(x,z-136)<11.7||courtGap(x,z)<10||clearDelta(x,z)))continue;
    if(z>33&&Math.abs(x)<5.5&&[60,81,109,147].some(v=>Math.abs(v-z)<2))continue;
    if((x< -6&&x> -21&&z> -12&&z<6)||y<.72||pathGap(x,z)<1.37||Math.abs(x)<1.45||points.some(p=>dist({x,z},p)<2.35)||facilities.some(f=>Math.hypot(x-f[1],z-f[2])<3.7)||caves.some(([a,b])=>Math.hypot(a-x,b-z)<4.8))continue;
    const h=(forest?4:2.4)+v*3;
@@ -3615,7 +3646,7 @@ const frontier=horizon?(()=>{
     k.ball(forest?0x557377:0x939586,x,y-.15,z,.42+v,.31+v*.28,.57,0,v);
     k.ball(forest?0x659a6b:0xb0b274,x+.08,y+.14,z,.42,.16,.45,0,v);continue
    }
-   const col=z>=117?[0x5475af,0x8ebaf2,0xc9eeff]:z>=81?[0xb6502d,0xe47936,0xffbd4a]:z>33?[0x298880,0x4fb594,0xb9de89]:forest?[0x368584,0x45669a,0x33736e]:z>-23&&v>.61?[0xf696ab,0xffbdba,0xe87393]:[0x528b51,0x86b65d,0xa4cc66];
+   const col=z>=207?[0x1c6175,0x259a99,0x9ddbb5]:z>=155?[0x9c4038,0xe47435,0xffcc49]:z>=117?[0x5475af,0x8ebaf2,0xc9eeff]:z>=81?[0xb6502d,0xe47936,0xffbd4a]:z>33?[0x298880,0x4fb594,0xb9de89]:forest?[0x368584,0x45669a,0x33736e]:z>-23&&v>.61?[0xf696ab,0xffbdba,0xe87393]:[0x528b51,0x86b65d,0xa4cc66];
    const wide=forest?.25+v*.29:.23+v*.14;
    const trunk=forest?0x55434a:bark;
    k.tube(trunk,x,y+h*.36,z,wide,h,.12,9,.045*sin(n));
@@ -3631,7 +3662,7 @@ const frontier=horizon?(()=>{
   }
   for(let n=0;n<46;n++){
    const x=X+16*seeded(i,n,j+51),z=Z+16*seeded(j,n,i+14),y=height(x,z);
-   if(Math.hypot(x,z-136)<7||y<.83||caves.some(([u,v])=>Math.abs(x-u)<2.1&&Math.abs(z-v)<3.7)||pathGap(x,z)<.54||facilities.some(f=>Math.abs(f[1]-x)<2.45&&Math.abs(f[2]-z)<2.16))continue;
+   if(Math.hypot(x,z-136)<7||courtGap(x,z)<8||y<.83||caves.some(([u,v])=>Math.abs(x-u)<2.1&&Math.abs(z-v)<3.7)||pathGap(x,z)<.54||facilities.some(f=>Math.abs(f[1]-x)<2.45&&Math.abs(f[2]-z)<2.16))continue;
    wildflowers(k,x,y,z,forest,n)
   }
   if(k.pos.length)c.nearTrees=k.bake(c.root,treeMat);
@@ -3820,7 +3851,11 @@ const frontier=horizon?(()=>{
   [-1,-34,-13,-34],[0,-48,13,-44],[0,-51,-23,-51],[-23,-51,-28,-55],
   [-3,-94,25,-94],[23,-94,26,-89],[-3,-99,-11,-108],[-13,-96,-6,-101],
   [-16,56,0,54],[0,54,16,57],[-22,63,0,68],[0,68,25,74],[-10,94,18,92],
-  [-23,100,0,99],[0,99,22,104],[-23,109,0,108],[0,121,16,123],[0,134,-11,136]
+  [-23,100,0,99],[0,99,22,104],[-23,109,0,108],[0,121,16,123],[0,134,-11,136],
+  [0,165,-23,165],[0,166,11,166],[-7,165,-10,171],[0,171,9,178],[-10,171,-25,172],
+  [-13,191,0,188],[0,188,21,194],[-12,191,-13,199],[0,196,15,200],[-13,199,-3,205],
+  [-11,213,13,213],[13,213,25,208],[0,220,13,221],[-14,220,0,220],[-9,228,0,226],
+  [0,229,22,228],[0,248,-18,246],[0,248,5,253],[0,250,-10,253]
  ].map(([a,b,x,z])=>({a,b,u:x-a,v:z-b,len:(x-a)**2+(z-b)**2,lo:Math.min(b,z)-3,hi:Math.max(b,z)+3}));
  function pathGap(x,z){
   let gap=Math.min(Math.abs(x-road(z))-1.28,Math.hypot(x,z)-4.42);
@@ -4003,7 +4038,8 @@ const frontier=horizon?(()=>{
    const x=X+a,z=Z+b,y=height(x,z),w=pathGap(x,z),p=1-step01(-.38,.92,w+.22*sin(2*x+z));
    const tint=new T.Color(regions[0].grass).lerp(new T.Color(regions[1].grass),step01(-16,-32,z)).lerp(new T.Color(regions[2].grass),step01(-68,-87,z));
    if(z>33)tint.setHex(regions[3].grass).lerp(new T.Color(regions[4].grass),step01(72,89,z)).lerp(new T.Color(regions[5].grass),step01(109,124,z));
-   tint.lerp(new T.Color(z< -75?0x9fa486:0xdec288),p);
+   if(z>148)tint.lerp(new T.Color(regions[6].grass),step01(148,164,z)).lerp(new T.Color(regions[7].grass),step01(199,215,z));
+   tint.lerp(new T.Color(z>207?0xefe3ba:z< -75?0x9fa486:0xdec288),p);
    const slope=Math.max(Math.abs(height(x+.48,z)-y),Math.abs(height(x,z+.48)-y));
    tint.lerp(new T.Color(0x887b76),step01(.34,.87,slope));
    tint.multiplyScalar(.91+.12*seeded(x,z)+.11*sin(x*.89+z));
@@ -4219,10 +4255,14 @@ const frontier=horizon?(()=>{
    for(let i=-4;i<=4;i++)dots.push(i*.68,height(0,z)+h-1.37+.046*i*i,z)
   }
   dots.push(0,height(0,147)+5.3,147);
+  for(const z of [176,182,188])for(const x of [-1.56,1.56])dots.push(x,walkY(z)+1.93,z);
   for(const [kind,x,z] of facilities){
    if(!['home','shop','hall'].includes(kind)||x===-28&&z===-57)continue;
    for(const a of [-1,1])for(const d of [-1,1])dots.push(x+a*1.24,height(x,z)+1.64,z+d*1.95)
   }
+  glowPoints(scene,dots)
+ }
+ function glowPoints(parent,dots){
   const g=new T.BufferGeometry();
   g.setAttribute('position',new T.Float32BufferAttribute(dots,3));
   const size={value:1};
@@ -4243,7 +4283,7 @@ const frontier=horizon?(()=>{
     }`
   }));
   glow.onBeforeRender=()=>{size.value=canvas.height*2.66};
-  scene.add(glow)
+  parent.add(glow)
  }
  function heavens(){
   nightLights();
@@ -4295,7 +4335,7 @@ const frontier=horizon?(()=>{
    }
   }
   open.peaks=k.bake(scene,mat,false);
-  water=new T.Mesh(shape('wideSea',()=>new T.PlaneGeometry(380,480)),new T.ShaderMaterial({
+  water=new T.Mesh(shape('wideSea',()=>new T.PlaneGeometry(380,2*(southLimit+140))),new T.ShaderMaterial({
    uniforms:{...atmosphere,...rayField,time:clock},vertexShader:'varying vec3 world;void main(){world=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);}',
    fragmentShader:rayGLSL+`varying vec3 world;uniform float time,dusk,clouds,amber;uniform vec3 solar;
    void main(){
@@ -4303,8 +4343,12 @@ const frontier=horizon?(()=>{
     float d=length(cameraPosition-world);
     float bank=max(abs(p.x)-36.+2.3*sin(p.y*.23),max(p.y-12.+.08*p.x+1.8*cos(p.x*.23),-119.-p.y+cos(p.x*.25)));
     if(p.y>33.){
-     bank=max(abs(p.x)-36.+3.*sin(p.y*.18),max(47.-p.y+.13*p.x+2.*cos(p.x*.21),p.y-153.+2.*sin(p.x*.22)));
+     bank=max(abs(p.x)-36.+3.*sin(p.y*.18),max(47.-p.y+.13*p.x+2.*cos(p.x*.21),p.y-${southCoast.toFixed(1)}+2.*sin(p.x*.22)));
      bank=max(bank,max(5.4-length(p-vec2(19.,64.)),5.-length(p-vec2(-19.,132.))));
+    }
+    if(p.y>154.){
+     float cut=abs(p.y-182.-1.72*sin(.235*p.x)*smoothstep(2.,9.,abs(p.x)));
+     bank=max(bank,max(3.59-cut,max(5.-distance(p,vec2(23.,168.)),5.-distance(p,vec2(-22.,193.)))));
     }
     vec3 eye=normalize(cameraPosition-world);
     float ripple=sin(p.y*14.+w+time+1.7*sin(p.x*3.+p.y*.52+time*.65));
@@ -4363,6 +4407,67 @@ const frontier=horizon?(()=>{
 
 
  // Display actors are borrowed only near the player. Quest state is independent of mesh lifetime.
+ // Keep clue meshes distinct in the actor pool, while retaining the existing
+ // relic / seal interaction, minimap colours and save semantics.
+ function southProp(k,kind){
+  const teal=0x236679,red=0xbf4229,clay=0xc77b47,brass=0xe8ab52;
+  if(kind==='tidewheel'||kind==='saucer'){
+   const big=kind==='tidewheel';
+   k.tube(teal,0,.26,0,.64,.7,.43,12);
+   k.tube(brass,0,.59,0,.52,.118,.58,12);
+   k.tube(0x97e4dd,0,.72,0,.56,.16,.78,16);
+   k.tube(teal,0,.819,0,.67,.046,.68,16);
+   k.tube(snow,0,.844,0,.56,.026,.57,16);
+   if(!big){k.box(0xdab78a,0,.877,0,.69,.031,.42,0,.32);k.tube(red,.16,.901,.043,.095,.032);return}
+   for(let n=0;n<12;n++){
+    const a=n*turn/12;
+    k.box(n%3?brass:teal,.724*sin(a),1.54+.724*cos(a),0,.396,.186,.16,-a);
+    k.rod(brass,[0,1.54,0],[.66*sin(a),1.54+.66*cos(a),0],.032)
+   }
+   k.ball(0x6fe1e2,0,1.54,0,.32,.32,.33,1);return
+  }
+  if(kind==='seam'){
+   k.tube(bark,0,.25,0,.53,.53,.61,10);
+   k.tube(teal,0,.84,0,.39,.77,.53,12);
+   k.tube(0x9cdacc,0,1.32,0,.53,.24,.245,12);
+   k.tube(brass,0,1.48,0,.27,.11,.27,12);
+   k.ball(red,0,1.59,0,.22,.11,.21,1);
+   for(let i=0;i<10;i++)k.box(snow,.485*sin(.628*i),.94,.485*cos(.628*i),.11,.18,.105,.785,.628*i);
+   return
+  }
+  if(kind==='outbox'){
+   k.tube(brass,0,.49,0,.175,1,.128);
+   k.box(teal,0,1.38,0,.82,.81,.64);
+   k.box(red,0,1.817,0,1.04,.15,.83);
+   k.ball(brass,0,1.96,0,.12);
+   for(const d of [-1,1]){
+    k.box(brass,0,1.55,d*.322,.655,.176,.033);
+    k.box(navy,0,1.55,d*.339,.578,.115,.033);
+    k.box(snow,0,1.51,d*.441,.386,.046,.27,0,0,d*.17);
+    k.ball(brass,0,1.19,d*.32,.095,.088,.09)
+   }
+   return
+  }
+  for(const d of [-1,1])for(const s of [-1,1])k.box(bark,.51*d,.41,.311*s,.095,.98,.096);
+  k.box(clay,0,.902,0,1.31,.117,.87);
+  if(kind==='waybill'){
+   k.ball(0x91603b,-.263,1.19,0,.318,.34,.313,1);
+   k.tube(teal,-.263,1.512,0,.151,.18,.31,10);
+   k.tube(brass,-.263,1.454,0,.19,.076,.19,10);
+   k.box(snow,.297,.979,0,.54,.036,.364,0,.29);k.tube(red,.356,1.007,0,.07,.04)
+  }else if(kind==='stamp'){
+   for(const d of [-1,1]){
+    const x=d*.291;
+    k.box(red,x,.99,0,.34,.112,.34);k.box(brass,x,1.106,0,.348,.12,.343);
+    k.tube(teal,x,1.274,0,.067,.25,.09);k.ball(teal,x,1.46,0,.144,.155,.144,1);
+    k.box(snow,x+.059*d,1.117,-.18,.101,.029,.019)
+   }
+  }else{
+   k.box(kind==='screen'?0xc2ded5:0xd1864f,0,.993,0,1.15,.062,.739);
+   for(let i=0;i<12;i++)k.box(i%3?bark:teal,i*.092-.511,1.033,0,.021,.03,i%3?.36:.705);
+   for(const d of [-1,1])k.box(brass,.56*d,1.069,0,.058,.171,.79)
+  }
+ }
  function model(kind,variant){
   const root=group(scene),k=new Craft();
   switch(kind){
@@ -4383,6 +4488,8 @@ const frontier=horizon?(()=>{
    case 'camp':
     for(let i=0;i<8;i++)k.ball(0x826656,.57*sin(i*.786),.15,.57*cos(i*.786),.24,.19,.24);
     k.ball(0xffab3b,0,.42,0,.32,.7,.35);break;
+   case 'waybill':case 'screen':case 'stamp':case 'plank':case 'seam':case 'saucer':case 'tidewheel':case 'outbox':
+    southProp(k,kind);break;
    case 'relic':
     k.box(bark,0,.39,0,.73,.78,.57);k.box(gold,0,.81,0,.82,.095,.62);
     k.box(snow,0,.92,0,.67,.076,.48,0,.09);k.ball(0x63f4f8,0,1.22,0,.104,.22,.104);break;
@@ -4403,6 +4510,7 @@ const frontier=horizon?(()=>{
  }
  function isHere(p){
   if(p.id==='scribe'&&s.answer===2)return false;
+  if(p.chapter>=4&&!s.done.threshold)return false;
   if(p.id==='threshold'&&!s.done.scribe)return false;
   if(p.id==='r2'&&machines.glow<=s.time&&!s.seen.glyph)return false;
   if(p.kind==='hunt')return !s.done[p.id]&&(p.zone!==2||night.value>.46||s.deadlines[p.id]>s.time);
@@ -4423,8 +4531,9 @@ const frontier=horizon?(()=>{
    }
    if(d>27||!isHere(p)){if(obj)recycle(p.id,obj);continue}
    if(!obj){
-    const variant=p.kind==='folk'?(p.task===undefined?p.dye||0:1+p.task%4):0,key=p.kind+variant;
-    obj=pool.get(key)?.pop()||model(p.kind,variant);obj.userData.key=key;
+    const kind=p.art||p.kind;
+    const variant=p.kind==='folk'?(p.task===undefined?p.dye||0:1+p.task%4):0,key=kind+variant;
+    obj=pool.get(key)?.pop()||model(kind,variant);obj.userData.key=key;
     actors.set(p.id,obj);obj.visible=true;obj.position.set(p.x,floorAt(p.x,p.z),p.z);
     if(p.kind==='chest'||p.kind==='cave'){
      const h=floorAt(p.x,p.z);
@@ -4456,7 +4565,14 @@ const frontier=horizon?(()=>{
  function guideTo(id,auto=false){
   s.route=id;path=[];closePanel();open.best=Infinity;open.stuck=0;open.retries=0;
   const target=goal();
-  if(target&&(target.z>33)!==(pos.z>33)){
+  // Use the closest unlocked landing for a long crossing, but let players
+  // walk short legs of the story, including the bridge, without a teleport.
+  const across=target&&(target.z>33)!==(pos.z>33);
+  if(target?.z>=155&&(across||auto&&dist(target,pos)>76)&&s.done.b12){
+   let best=byId.get('b12');
+   for(const p of points)if(p.kind==='beacon'&&p.zone>=3&&s.done[p.id]&&dist(p,target)<dist(best,target))best=p;
+   if(across||dist(best,target)+18<dist(pos,target))warp(best.id,'沿航路抵达')
+  }else if(across){
    if(target.z>33&&!s.done.b12){s.route='ferry';toast('先在南侧渡口登船')}
    else warp(target.z>33?'b12':'b0','沿航路返回')
   }
@@ -4481,25 +4597,30 @@ const frontier=horizon?(()=>{
   if(s.fight)return;
   const p=byId.get(id);if(!p||!s.done[id]||p.kind!=='beacon')return;
   closePanel();path=[];flight=vertical=0;charge=100;open.seq='';
-  velocity.set(0,0,0);const x=p.zone>=3?p.x+1.53:p.x;pos.set(x,floorAt(x,p.z+1.2),p.z+1.2);focusPoint.copy(pos);
-  if((zone>=3)!==(p.zone>=3))yaw=game.viewYaw=p.zone>=3?pi:0;
+  velocity.set(0,0,0);const x=p.id==='b19'?.24:p.zone>=3?p.x+1.53:p.x;pos.set(x,floorAt(x,p.z+1.2),p.z+1.2);focusPoint.copy(pos);
+  if(p.id==='b19'||p.id==='b21')yaw=game.viewYaw=0;
+  else if((zone>=3)!==(p.zone>=3)||p.id==='b17'||p.zone>=6)yaw=game.viewYaw=p.zone>=3?pi:0;
   zone=region(pos.z);stream();scan();toast(msg+' · '+p.name);save()
  }
  function encounter(p){
   s.fight={kind:'horizon',site:p.id,mobs:[]};
+  if(p.id==='tidewheel')s.fight.pulse={start:s.time,wave:-1,hit:false};
   closePanel();path=[];game.safe=.85;game.sprint=0;
-  const rows=(p.id==='warden'?[5,3,4]:p.id==='heart'?[5,1,3]:[0,1,3]).map((id,i)=>{
-   const x=p.x+sin(i*2.1)*3.5,z=p.z-cos(i*2.1)*3.5,h=id===5?(p.id==='warden'?740:522):id===3?118:68;
+  const rows=(p.id==='tidewheel'?[5,4,3,1]:p.id==='warden'?[5,3,4]:p.id==='heart'?[5,1,3]:[0,1,3]).map((id,i)=>{
+   const x=p.x+sin(i*2.1)*3.5,z=p.z-cos(i*2.1)*3.5,h=id===5?(p.id==='tidewheel'?880:p.id==='warden'?740:522):id===3?118:68;
    return [id,x,z,h,h]
   });
-  spawnEnemies(rows);toast(p.id==='warden'?'天镜巡卫 · 缄默者':p.id==='heart'?'巡卫 · 星轨守望者':'击退遗迹守卫')
+  spawnEnemies(rows);toast(p.id==='tidewheel'?'岁轮巡卫 · 堰门守':p.id==='warden'?'天镜巡卫 · 缄默者':p.id==='heart'?'巡卫 · 星轨守望者':'击退遗迹守卫')
  }
  function win(){
   const p=byId.get(s.fight.site);open.limit=0;s.fight=null;clearFight();award(p,5);s.rank=Math.min(5,s.rank+1);save();
-  if(p.id==='warden')talk('天镜重开',crossing.find(r=>r[0]===p.id)[7],'去见抄信人',closePanel)
+  if(p.id==='warden')talk('天镜重开',passageById.get(p.id)[7],'去见抄信人',closePanel);
+  if(p.id==='tidewheel')talk('岁轮停转',passageById.get(p.id)[7],'追上送信人',closePanel)
  }
  function lose(){
-  open.limit=0;s.fight=null;clearFight();heroes.forEach(h=>{h.hp=100;h.e=h.q=0});warp(zone>=3&&s.done.b12?'b12':'b0','小队在港口休整')
+  open.limit=0;s.fight=null;clearFight();heroes.forEach(h=>{h.hp=100;h.e=h.q=0});
+  const home=zone>=6?['b20','b19','b18','b17','b12'].find(id=>s.done[id]):null;
+  warp(home|| (zone>=3&&s.done.b12?'b12':'b0'),'小队在信标休整')
  }
  function resonate(){
   if(paused||s.fight)return;
@@ -4517,11 +4638,11 @@ const frontier=horizon?(()=>{
   if(!p.seq.startsWith(open.seq)){open.seq='';toast('顺序不符 · 观察石碑的光纹');return}
   if(open.seq!==p.seq){toast('已共鸣 '+open.seq.length+' / '+p.seq.length);return}
   open.seq='';
-  if(p.id==='heart'||p.id==='r11'||p.id==='warden'){encounter(p);return}
+  if(p.id==='heart'||p.id==='r11'||p.id==='warden'||p.id==='tidewheel'){encounter(p);return}
   const line=journey.find(j=>j[0]===p.id);
   award(p,2);
   if(p.south){
-   const row=crossing.find(q=>q[0]===p.id);talk(p.name,row[5]+'　/　'+row[7],'收录见闻',closePanel);return
+   const row=passageById.get(p.id);talk(p.name,row[5]+'　/　'+row[7],'收录见闻',closePanel);return
   }
   if(line)talk(p.name,line[2]+(p.id==='lamp'?' 琥桃加入小队。':p.id==='leaf'?' 霁舟加入小队。':''),'继续探索',closePanel)
  }
@@ -4577,7 +4698,7 @@ const frontier=horizon?(()=>{
   if(p.id==='gust'){if(s.power!==1){toast('切换至流风后互动');return}s.done.gust=true;if(s.accepted.q5)s.route='q5';machines.wind=s.time+7;dirty=true;toast('升空花已苏醒 · 走入气流');return}
   if(p.seq){
    if(!s.done[p.id]){
-    panel(p.name,(p.south?crossing.find(row=>row[0]===p.id)[6]+' ':'')+(p.dark?'入夜后观察星影。':'')+(p.high?'先借气流升空。':'')+label('cycle')+' 切换，'+label('skill')+' 依次释放 '+[...p.seq].map(v=>powers[v][0]).join(' → ')+'。');
+    panel(p.name,(p.south?passageById.get(p.id)[6]+' ':'')+(p.dark?'入夜后观察星影。':'')+(p.high?'先借气流升空。':'')+label('cycle')+' 切换，'+label('skill')+' 依次释放 '+[...p.seq].map(v=>powers[v][0]).join(' → ')+'。');
     powers.forEach(([n],i)=>button(n,()=>{s.power=i;closePanel();resonate()}))
    }else toast('装置已点亮');
    return
@@ -4601,11 +4722,12 @@ const frontier=horizon?(()=>{
   const a=Math.floor(x),b=Math.floor(z),u=x-a,v=z-b;
   const h=u+v<1?height(a,b)*(1-u-v)+height(a+1,b)*u+height(a,b+1)*v:
    height(a+1,b+1)*(u+v-1)+height(a+1,b)*(1-v)+height(a,b+1)*(1-u);
+  if(onWalk(x,z))return Math.max(h,walkY(z));
   if(Math.abs(z+94)<1.26&&x>=3&&x<=14)return Math.max(h,bridgeY(x));
   return Math.abs(x+4)<1.55&&z>=10&&z<=21.5?Math.max(1.30,h):h
  }
  function resolve(p,r){
-  p.x=clamp(p.x,-47,47);p.z=clamp(p.z,-130,161);
+  p.x=clamp(p.x,-47,47);p.z=clamp(p.z,-130,southLimit);
   for(let pass=0;pass<2;pass++)for(const o of obstacles){
    if(o.r<=0||p.y>o.top+.25)continue;
    const d=dist(p,o);
@@ -4622,6 +4744,26 @@ const frontier=horizon?(()=>{
   if(mode==='游泳'||!flight){vertical=7.45;flight=1;charge-=4;fx(550,.14)}
   else if(flight===2)flight=1;
   else if(pos.y-floorAt(pos.x,pos.z)>.46)flight=2
+ }
+ // The sluice announces its surge before the crest travels across the tiled court.
+ // Use active game time, so opening a menu cannot advance a warning into a hit.
+ function sluiceStep(){
+  const pulse=s.fight?.pulse;
+  if(!pulse||!foes[5].hp){if(open.crest)open.crest.visible=false;return}
+  if(!open.crest){
+   open.crest=ring(1,0x87f7ff,.82,.12);open.crest.position.set(0,9.31,239);scene.add(open.crest)
+  }
+  const mesh=open.crest,elapsed=s.time-pulse.start,wave=Math.floor(elapsed/5.6),clock=elapsed%5.6;
+  if(wave!==pulse.wave){pulse.wave=wave;pulse.hit=false}
+  mesh.visible=clock<4.2;
+  if(!mesh.visible)return;
+  const warning=clock<2.1,r=warning?1.12+.18*sin(clock*11):1.12+(clock-2.1)*3.49;
+  mesh.scale.setScalar(r);mesh.material.color.setHex(warning?0xffac46:0x7bfaff);
+  if(warning)return;
+  const d=courtGap(pos.x,pos.z);
+  if(!pulse.hit&&d<r+.32&&d>Math.max(0,r*.88-.76)&&pos.y<9.7){
+   pulse.hit=true;damage(12)
+  }
  }
  function move(dt){
   if(open.overlook)return;
@@ -4674,6 +4816,7 @@ const frontier=horizon?(()=>{
    const diff=Math.atan2(velocity.x,velocity.z)-current.root.rotation.y;
    current.root.rotation.y+=Math.atan2(sin(diff),cos(diff))*(1-Math.exp(-dt*20))
   }
+  sluiceStep();
   const next=region(pos.z);
   if(zone!==next){zone=next;toast(regions[zone].name+' · '+regions[zone].track,2)}
   stream()
@@ -4795,7 +4938,7 @@ const frontier=horizon?(()=>{
   }
   const candidates=[];
   function consider(x,z,parent,step){
-   if(Math.abs(x)>39||z< -124||z>156)return;
+   if(Math.abs(x)>39||z< -124||z>southLimit-3)return;
    const id=x*512+z;
    if(cells.has(id)||blocked.has(id))return;
    if(!s.done.leaf&&Math.abs(x)<4&&z===-88)return;
@@ -4815,7 +4958,7 @@ const frontier=horizon?(()=>{
    for(const [dx,dz] of dirs){
     const x=q.x+dx,z=q.z+dz;
     if(cells.has(x*512+z))continue;
-    const deck=Math.abs(z+94)<1.21&&x>=3&&x<=14;
+    const deck=onWalk(x,z)||Math.abs(z+94)<1.21&&x>=3&&x<=14;
     const cost=height(x,z)<.2&&!deck?7:1;
     consider(x,z,q,q.step+cost*(dx*dz?1.414:1))
    }
@@ -4996,10 +5139,10 @@ const frontier=horizon?(()=>{
   $('power').onclick=()=>{start();resonate()};$('jump').onclick=()=>{start();jump()};
   $('close').parentElement.firstChild.nodeValue='✦　微光岛　/　世界的回响';
   open.cartography=document.createElement('canvas');const img=open.cartography;
-  img.width=200;img.height=600;const ctx=img.getContext('2d');
-  for(let i=0;i<200;i++)for(let j=0;j<600;j++){
-   const x=i*.5-50,z=j*.5-132,y=height(x,z);
-   ctx.fillStyle=y<0?'#175268':y<.7?'#caba89':pathGap(x,z)<0?'#e2c791':y>9?'#c1ac81':['#559378','#94ae60','#326c70','#43a390','#bd7347','#747ab8'][region(z)];
+  img.width=200;img.height=2*chartHeight;const ctx=img.getContext('2d');
+  for(let i=0;i<200;i++)for(let j=0;j<img.height;j++){
+   const x=i*.5-50,z=j*.5+chartNorth,y=height(x,z);
+   ctx.fillStyle=onWalk(x,z)?'#f2c380':y<0?'#175268':y<.7?'#caba89':pathGap(x,z)<0?'#e2c791':y>9?'#c1ac81':['#559378','#94ae60','#326c70','#43a390','#bd7347','#747ab8','#cca04c','#448a97'][region(z)];
    ctx.fillRect(i,j,1,1);
    ctx.fillStyle='rgba(12,27,48,'+clamp(.08*(height(x+.5,z+.5)-y)+.06,0,.65)+')';ctx.fillRect(i,j,1,1)
   }
@@ -5008,10 +5151,10 @@ const frontier=horizon?(()=>{
  function drawMap(el,x,z,scale,small){
   const ctx=el.getContext('2d'),w=el.width,h=el.height;
   const xy=p=>[w*.5+(p.x-x)*scale,h*.5+(p.z-z)*scale];
-  ctx.fillStyle='#123c55';ctx.fillRect(0,0,w,h);ctx.drawImage(open.cartography,w*.5-(50+x)*scale,h*.5-(132+z)*scale,100*scale,300*scale);
+  ctx.fillStyle='#123c55';ctx.fillRect(0,0,w,h);ctx.drawImage(open.cartography,w*.5-(50+x)*scale,h*.5-(z-chartNorth)*scale,100*scale,chartHeight*scale);
   ctx.textAlign='center';ctx.textBaseline='middle';ctx.shadowColor='#132234';ctx.shadowBlur=3;
   if(!small)for(const [i,r] of regions.entries()){
-   ctx.font='bold 19px sans-serif';ctx.fillStyle='#fff9dc';ctx.fillText(r.name,...xy({x:-9,z:[-5,-55,-105,61,97,130][i]}))
+   ctx.font='bold 19px sans-serif';ctx.fillStyle='#fff9dc';ctx.fillText(r.name,...xy({x:-9,z:[-5,-55,-105,61,97,130,176,230][i]}))
   }
   const mark=(p,c,n)=>{
    ctx.beginPath();ctx.arc(...xy(p),n,0,turn);ctx.fillStyle=c;ctx.fill();ctx.lineWidth=1.6;ctx.strokeStyle='#e5ffff';ctx.stroke()
@@ -5035,7 +5178,7 @@ const frontier=horizon?(()=>{
  function atlas(){
   panel('星辉地图','拖动浏览，滚轮缩放。点亮信标可传送，点空白处标记。');
   const map=document.createElement('canvas');map.id='atlas';$('options').append(map);
-  let x=pos.x*.45,z=clamp(pos.z,-97,127),scale=8,dragging;
+  let x=pos.x*.45,z=clamp(pos.z,-97,southLimit-29),scale=8,dragging;
   const draw=()=>{map.width=2*map.clientWidth;map.height=2*map.clientHeight;drawMap(map,x,z,scale,false)};
   const zoom=f=>{scale=clamp(scale*f,1,31);draw()};
   map.onwheel=e=>{e.preventDefault();zoom(Math.exp(-e.deltaY*.0015))};
@@ -5043,22 +5186,23 @@ const frontier=horizon?(()=>{
   map.onpointermove=e=>{
    if(!dragging)return;
    const [a,b,u,v]=dragging;
-   x=clamp(u-2*(e.clientX-a)/scale,-48,48);z=clamp(v-2*(e.clientY-b)/scale,-130,161);draw()
+   x=clamp(u-2*(e.clientX-a)/scale,-48,48);z=clamp(v-2*(e.clientY-b)/scale,-130,southLimit);draw()
   };
   map.onpointercancel=()=>dragging=null;
   map.onpointerup=e=>{
    if(!dragging)return;
    const delta=Math.hypot(e.clientX-dragging[0],e.clientY-dragging[1]);dragging=null;
    if(delta>6)return;
-   const p={x:clamp(x+(2*e.offsetX-map.width/2)/scale,-46,46),z:clamp(z+(2*e.offsetY-map.height/2)/scale,-129,158),name:'自定义标记',id:'pin'};
+   const p={x:clamp(x+(2*e.offsetX-map.width/2)/scale,-46,46),z:clamp(z+(2*e.offsetY-map.height/2)/scale,-129,southLimit-3),name:'自定义标记',id:'pin'};
    const near=points.filter(q=>isHere(q)&&(q.kind==='beacon'||q.kind==='folk'||q.kind==='seal'||dist(q,pos)<13)&&dist(p,q)*scale<20).sort((a,b)=>dist(p,a)-dist(p,b))[0];
    if(near?.kind==='beacon'&&s.done[near.id]&&!s.fight){warp(near.id);return}
    if(!near)s.pin=p;
    guideTo(near?.id||'pin');if(s.route!=='ferry')toast('已追踪 · '+(near?.name||p.name))
   };
-  button('−',()=>zoom(.76));button('＋',()=>zoom(1.32));button('全图',()=>{x=0;z=16;scale=map.height/300;draw()});
+  button('−',()=>zoom(.76));button('＋',()=>zoom(1.32));button('全图',()=>{x=0;z=chartNorth+chartHeight/2;scale=map.height/chartHeight;draw()});
   button('群岛',()=>{x=0;z=-52;scale=map.height/161;draw()});
-  button('彼岸大陆',()=>{x=0;z=98;scale=map.height/130;draw()});
+  button('彼岸大陆',()=>{x=0;z=(southLimit+33)/2;scale=map.height/(southLimit-33);draw()});
+  button('南境',()=>{x=0;z=(southLimit+149)/2;scale=map.height/(southLimit-149);draw()});
   button('清除标记',()=>{s.pin=null;s.route='';save();atlas()});
   paragraph('青色信标　·　黄色居民　·　紫色机关');
   regions.forEach((r,i)=>{
@@ -5070,12 +5214,13 @@ const frontier=horizon?(()=>{
  function cycle(){s.power=(+s.power+1)%3;toast(powers[s.power][0]);dirty=true}
  function hud(){
   text($('area'),regions[zone].name);
-  text($('goal'),s.fight?'击退遗迹守卫'+(open.limit?' · '+Math.ceil(open.limit-s.time)+'s':''):goal()?'追踪 · '+goal().name:'自由探索');
+  const wave=s.fight?.pulse;
+  text($('goal'),wave&&foes[5].hp&&(s.time-wave.start)%5.6<2.1?'潮环将至 · 跳跃避开':s.fight?'击退遗迹守卫'+(open.limit?' · '+Math.ceil(open.limit-s.time)+'s':''):goal()?'追踪 · '+goal().name:'自由探索');
   text($('dust'),mode+'　'+weather[Math.floor(s.time/36)%4]+'　✦ '+s.stars);
   text($('power'),powers[s.power][0]);text($('jump'),flight===2?'收翼':flight?'滑翔':'跳跃');
   $('meter').firstChild.style.transform='scaleX('+charge/100+')';
   if(open.last!==s.power){$('ui').style.setProperty('--energy',powers[s.power][1]);open.last=s.power}
-  text($('bossName'),s.fight?.site==='warden'?'天镜巡卫 · 缄默者':'星轨守望者');
+  text($('bossName'),s.fight?.site==='tidewheel'?'岁轮巡卫 · 堰门守':s.fight?.site==='warden'?'天镜巡卫 · 缄默者':'星轨守望者');
   text($('skill').firstElementChild,s.fight?current.el:powers[s.power][0][0]);
   const chargeLeft=Math.max(0,(open.pulse||0)-s.time);
   if(!s.fight){
@@ -5098,13 +5243,15 @@ const frontier=horizon?(()=>{
  }
  function logbook(){
   const next=nextStory(),page=episode.find(e=>e[0]===next?.id);
-  const chapter=next?.south?nextSouth():null;
-  panel(chapter?chaptersSouth[chapter[1]]:page?.[4]||'航路日志',chapter?passageText(chapter)[0]:next?.id==='ferry'?'大陆上的守望人寄来了一封信。到港口南面的栈桥乘船。':page?['灯塔玻璃里留着敲门声。','寻找旧村灶边的两只碗。','月光会把另一行字写在石刻背后。','回到码头尽头，寻找没有邮戳的来信。','进入钟楼下的档案室，查看星图桌。'][episode.indexOf(page)]:journey[s.step]?.[2]||'星盘又响了一次。');
+  const chapter=next?.south?passageById.get(next.id):null;
+  panel(chapter?chaptersSouth[chapter[1]]:page?.[4]||'航路日志',chapter?passageText(chapter)[0]:next?.id==='ferry'?'大陆上的守望人寄来了一封信。到港口南面的栈桥乘船。':page?['灯塔玻璃里留着敲门声。','寻找旧村灶边的两只碗。','月光会把另一行字写在石刻背后。','回到码头尽头，寻找没有邮戳的来信。','进入钟楼下的档案室，查看星图桌。'][episode.indexOf(page)]:journey[s.step]?.[2]||(s.done.outbox?'白帆台收到一张回执。':'星盘又响了一次。'));
+  if(!next&&s.done.outbox)paragraph('南境邮路已经通航。两岸还有散落的委托与探索见闻。');
   if(next)button('跟随光灵 · '+next.name,()=>guideTo(next.id,true),!!s.fight,'primary mission');
-  else button('回顾彼岸结局',shoreEnding);
+  if(s.done.outbox)button('回顾南境结局',southEnding,!!s.fight);
+  if(s.done.threshold)button('回顾彼岸结局',shoreEnding);
   if(s.done.vault)button('回顾钟楼终幕',finale);
   if(!s.done.b12&&next?.id!=='ferry')button('探索大陆 · 去南侧渡口',()=>guideTo('ferry',true),!!s.fight);
-  button('彼岸篇 · 十二双鞋',crossingLog);
+  coastBooks();
   button('回响手记',recordMenu);if(s.choice)button('回顾星盘抉择',ending);
   paragraph('风笺港西北的岩壁上，用辉光显现隐匿的碑文。');
   button(s.done.r2?'✓ 隐藏碑文':'循迹 · 隐藏碑文',()=>guideTo('r2'),!!s.done.r2);
@@ -5384,7 +5531,7 @@ const frontier=horizon?(()=>{
  }
  function recordMenu(){
   panel('回响手记','在旅途中解锁的航簿、拓片和口述记录。');
-  button('彼岸篇 · 十二双鞋',crossingLog);
+  coastBooks();
   for(const [id,,, ,title,who,a,b] of episode)button((s.done[id]?'◆ ':'○ ')+title,()=>{
    panel(title,who+' · '+a);paragraph(b);button('返回手记',recordMenu)
   },!s.done[id],'mission');
@@ -5499,7 +5646,36 @@ const frontier=horizon?(()=>{
   button('前往渡口',()=>{if(open.room)outside();else closePanel();warp('b0');guideTo('ferry',true)});
   button('回响手记',recordMenu)
  }
+ // Both endings can be revisited at the crossing without reloading the map.
+ function riverMail(){
+  const k=new Craft();
+  const lanternDots=[];
+  open.paperFlights=group(scene,0,0,182);
+  for(let n=0;n<12;n++){
+   const x=(n%2?-1:1)*(2.49+n*1.45+(n>1&&!(n%2)?3.8:0)),z=channelZ(x),y=.29+.05*sin(n);
+   k.tube(0x783634,x,y-.19,z,.47,.16,.55,8);
+   k.tube(0xffc66b,x,y+.14,z,.31,.54,.35,8);
+   k.tube(0xc54429,x,y+.45,z,.366,.073,.34,8);
+   k.ball(0xffca5b,x,y+.58,z,.076,.18,.083,1);lanternDots.push(x,y+.46,z)
+  }
+  open.riverLights=k.bake(scene,wallMat,false);
+  glowPoints(open.riverLights,lanternDots);
+  for(let i=0;i<14;i++){
+   const x=(i%2?-1:1)*(1.4+.78*i),y=4.83+1.75*sin(.95*i)+.14*i,z=-2.99+.81*cos(i);
+   const hue=[0xffae45,0xff693d,0x41afb5][i%3];
+   for(const d of [-1,1]){
+    const A=[x,y+.92,z],B=[x+d*.66,y+.16,z+.29],C=[x,y-.64,z];
+    k.tri(d===1?hue:snow,A,B,C);k.tri(d===1?hue:snow,A,C,B)
+   }
+   for(let j=0;j<6;j++){
+    const tail=a=>[x+.32*sin(i+a*.7),y-.61-.23*a,z+.24*a];
+    k.rod(hue,j?tail(j):[x,y-.62,z],tail(j+1),.037,.031,4)
+   }
+  }
+  k.bake(open.paperFlights,mat,false)
+ }
  function memoryScene(){
+  riverMail();
   const k=new Craft();
   k.ball(0xffea84,-15,height(-15,10)+8.58,10,1.32,.56,1.32,2);
   open.beam=k.bake(scene,flat,false);
@@ -5535,6 +5711,12 @@ const frontier=horizon?(()=>{
   open.letters.position.set(0,height(0,147)+5.3,146.4)
  }
  function revealMemories(){
+  const atRiver=s.done.outbox&&Math.abs(pos.z-182)<68;
+  open.riverLights.visible=!!atRiver&&s.dispatch===1;
+  open.riverLights.position.y=.046*sin(s.time*1.76);
+  open.paperFlights.visible=!!atRiver&&s.dispatch===2;
+  open.paperFlights.position.y=.53*sin(s.time*.73);
+  open.paperFlights.rotation.y=.092*cos(s.time*.59);
   open.homeLights.visible=s.answer===2;
   open.letters.visible=s.answer===1;open.letters.rotation.z=s.time*.17;
   open.beam.visible=!!s.done.log;open.islets.visible=!!s.done.mail;
@@ -5714,6 +5896,149 @@ const frontier=horizon?(()=>{
 
 
  // Continuous south coast. All large structures share the chunk's collision and disposal lifecycle.
+ // Southbound expedition. Bake scenery into its owner chunk. Only the wheel
+ // and the kiln vanes rotate, using the same update and disposal path as mills.
+ const kilns=[[-8,214,8.8],[8,218,10.1],[15,221,7.2],[-13,226,6.4]];
+ function clearDelta(x,z){
+  return (z>155&&z<204&&Math.abs(x)<13)||kilns.some(([a,b])=>Math.hypot(x-a,z-b)<3.7)
+   ||(z>=224&&Math.abs(x)<8)||(z>=230&&z<249&&Math.abs(x)<12)
+ }
+ function paperMill(c,k){
+  const oak=0x764535,rail=0xb56835,copper=0xb25229;
+  for(let i=0;i<30;i++){
+   const z=176.2+i*.4;
+   k.box(i%4?0xb06e3c:0xc7894a,0,walkY(z)-.1,z,3.18,.2,.394,0,0,-Math.atan2(walkY(z+.2)-walkY(z-.2),.4));
+   if(i%2===0)for(const d of [-1,1])k.tube(0x523234,1.29*d,walkY(z)+.005,z,.046,.014)
+  }
+  for(const d of [-1,1])for(let i=0;i<=6;i++){
+   const x=1.56*d,z=176+i*2,y=walkY(z);
+   k.tube(oak,x,y*.5-.48,z,.108,y+2.85,.088);k.tube(copper,x,y+.92,z,.143,.155);
+   if(i!==0&&i!==6)c.solids.push({x,z,r:.082,top:y+.96});
+   if(i<6)for(const offset of [-.31,.42,.83])k.rod(offset<0?oak:rail,[x,y+offset,z],[x,walkY(z+2)+offset,z+2],offset<0?.138:.06);
+   if(i%3===0){
+    k.tube(oak,x,y+1.34,z,.067,1,.06);
+    k.ball(0xffc66b,x,y+1.93,z,.222,.338,.222,1);
+    k.tube(0x5b4940,x,y+2.26,z,.286,.16,.05);
+    k.tube(gold,x,y+1.64,z,.132,.095)
+   }
+  }
+  const wheel=new Craft(),x=5.6,z=182,h=2.85;
+  for(const d of [-1,1]){
+   const q=z+d*.97;
+   for(const s of [-1,1])k.rod(oak,[x+s*1.64,-1.9,q],[x,h+.35,q],.176,.134);
+   k.box(oak,x,h-.26,q,2.44,.19,.22);k.box(gold,x,h,q,.66,.61,.21);
+   c.solids.push({x,z:q,r:.57,top:h+.45})
+  }
+  k.rod(oak,[x,h,z-1.42],[x,h,z+1.42],.19);
+  for(let i=0;i<18;i++){
+   const a=i*turn/18,b=a+turn/18;
+   for(const d of [-.49,.49]){
+    const point=(angle,r)=>[cos(angle)*r,sin(angle)*r,d];
+    for(const r of [2.4,2.91])wheel.rod(oak,point(a,r),point(b,r),.107,.107,5);
+    if(i%2===0)wheel.rod(rail,point(a,.19),point(a,2.85),.097,.083,5);
+    wheel.ball(gold,...point(a,2.89),.117)
+   }
+   wheel.box(i%3?rail:copper,2.89*cos(a),2.89*sin(a),0,.54,.102,1.15,a+.27)
+  }
+  wheel.tube(copper,0,0,0,.48,1.23,.48,12,0,pi/2);
+  const m=wheel.bake(c.root,wallMat);m.position.set(x,h,z);c.wheels.push(m)
+ }
+ function kilnHouse(c,k,x,z,h){
+  const y=height(x,z),brick=0xa15134,glaze=0x226578;
+  k.tube(0x703b30,x,y+.26,z,1.91,2.49,1.75,16);
+  k.tube(brick,x,y+1.97,z,1.78,1.04,1.32,16);
+  k.tube(0xe9995a,x,y+2.76,z,1.32,.59,.75,16);
+  k.tube(0xb96948,x,y+3+(h-3)*.5,z,.75,h-3,.482,12);
+  for(let j=0;j<9;j++)k.tube(j%4?0x834337:glaze,x,y+3+(h-3)*j/9,z,.78-.26*j/9,j%4?.061:.254,.78-.26*j/9,12);
+  for(let i=0;i<10;i++){
+   const a=i*turn/10,u=x+1.75*sin(a),v=z+1.75*cos(a);
+   k.box(0x482b34,u,y+.82,v,.62,.84,.16,0,a);
+   k.box(0xffc66b,u+.083*sin(a),y+.81,v+.083*cos(a),.414,.58,.055,0,a);
+   k.box(glaze,u,y+1.48,v,.738,.145,.383,0,a)
+  }
+  k.tube(glaze,x,y+h,z,.66,.37,.69,12);k.tube(gold,x,y+h+.16,z,.683,.067,.687,12);
+  k.tube(0x513138,x,y+h+.2,z,.5,.024,.5,12);
+  c.solids.push({x,z,r:1.8,top:y+2.6},{x,z,r:.67,top:y+h+.24})
+ }
+ function dressDelta(c,k,inside,X,Z){
+  if(inside(0,182))paperMill(c,k);
+  const jade=0x167d85,oak=0x874837,celadon=0x87daca,cream=0xffefc7;
+  if(Z<208){
+   // Reeds and seed heads occupy only damp soil along both river banks.
+   for(let i=0;i<98;i++){
+    const x=X+16*seeded(X,Z,i+8),z=Z+16*seeded(Z,X,i+81);
+    if(Math.abs(x)<2.3||z<159||z>202)continue;
+    const y=height(x,z);
+    if(y<-.57||y>.94||pathGap(x,z)<.7)continue;
+    const h=.68+.62*seeded(x,z);
+    for(const d of [-1,1])k.tri(0xba9a32,[x-.08,y-.14,z],[x+.08,y-.14,z+.07],[x+d*.38,y+h*.79,z+.18]);
+    k.rod(0xa57939,[x,y-.08,z],[x+.21,y+h,z],.019,.012,4);
+    k.ball(cream,x+.24,y+h,z,.073,.243,.074,0,-.26)
+   }
+   for(const [x,z] of [[-9,168],[6,169],[-6,174],[-12,177],[-5,195],[5,200]]){
+    if(!inside(x,z))continue;
+    const y=height(x,z)+2.84;
+    for(const d of [-1,1]){
+     const a=x+2.64*d,b=height(a,z);
+     k.tube(oak,a,(y+b)/2,z,.068,y-b+.75);
+     k.ball(gold,a,y+.38,z,.13);
+     c.solids.push({x:a,z,r:.09,top:y+.36})
+    }
+    k.rod(oak,[x-2.64,y,z],[x+2.64,y,z],.045);
+    for(let i=-2;i<=2;i++){
+     const a=x+i*.97,h=1.29+.31*cos(i+x),ink=i===0?jade:i%2?cream:0xf5b55e;
+     k.box(ink,a,y-h*.48,z,.836,h,.033,0,.02,.09);
+     k.box(i%2?oak:cream,a,y-h+.19,z-.062,.82,.056,.046);
+     k.box(0x9d5737,a+.19,y+.01,z,.06,.2,.11,.23)
+    }
+   }
+  }
+  for(const args of kilns)if(inside(args[0],args[1]))kilnHouse(c,k,...args);
+  for(const [x,z] of [[-14,213],[7,221],[-10,219],[-11,228],[9,216],[6,249]]){
+   if(!inside(x,z))continue;
+   for(let i=0;i<5;i++){
+    const a=x+cos(i*2.4)*.49,b=z+sin(i*2.4)*.52,h=.42+i*.119,y=height(a,b);
+    k.tube(i%2?jade:celadon,a,y+h*.32,b,h*.24,h*.74,h*.36,10);
+    k.tube(i%2?celadon:cream,a,y+h*.8,b,h*.36,h*.24,h*.162,10);
+    k.tube(jade,a,y+h*.96,b,h*.205,h*.13,h*.21,10)
+   }
+   c.solids.push({x,z,r:.76,top:height(x,z)+.94})
+  }
+  if(inside(0,239)){
+   // Segmented ceramic waveguide. Leave two open ends on the main trail.
+   const y=9.18;
+   for(let j=0;j<48;j++){
+    const a=turn*j/48;
+    for(const r of [5.1,6.5])k.box(j%4?jade:gold,r*sin(a),y+.017,239+r*cos(a),r*.125,.025,.16,0,a);
+    if(j%4||j%24===0)continue;
+    const x=7.6*sin(a),z=239+7.6*cos(a),h=3.65+1.64*cos(2*a);
+    k.tube(jade,x,y+h*.5-.21,z,.55,h+.51,.24,8);
+    for(const t of [.13,.81,.98])k.tube(t===.81?gold:cream,x,y+h*t,z,.589-t*.252,.161);
+    k.ball(celadon,x,y+h+.46,z,.35,.72,.35,1);
+    c.solids.push({x,z,r:.57,top:y+h+1.18})
+   }
+  }
+  if(inside(0,254)){
+   const h=height(0,254)+7.76;
+   for(const d of [-1,1]){
+    const x=4.03*d,z=254,y=height(x,z);
+    k.tube(cream,x,(h+y)*.5-.29,z,.86,h-y+1,.362,10);
+    for(let j=0;j<6;j++)k.tube(j%2?gold:jade,x,h-1.34*j,z,.55+.074*j,.19);
+    k.rod(jade,[x,h,z],[0,h,z],.182);c.solids.push({x,z,r:.84,top:h+.21})
+   }
+   const sails=new Craft();
+   for(let i=0;i<12;i++){
+    const a=i*turn/12,b=a+turn/12,pt=(u,r)=>[r*sin(u),r*cos(u),0];
+    sails.rod(gold,pt(a,3.67),pt(b,3.67),.054);
+    sails.rod(jade,pt(a,.45),pt(a,3.48),.081,.032);
+    const one=pt(a,.64),two=pt(a,3.4),three=pt(b-.063,2.42);
+    sails.tri(i%2?cream:celadon,one,two,three);sails.tri(i%2?cream:celadon,three,two,one)
+   }
+   sails.ball(gold,0,0,0,.57,.57,.33,1);
+   const wheel=sails.bake(c.root,wallMat);wheel.position.set(0,h,253.62);c.wheels.push(wheel)
+  }
+ }
+
  function dressShore(c,k,inside){
   const stone=0xe1d4ba,jade=0x266779,blue=0x304872;
   function pillar(x,z,top,r,hue){
@@ -5794,12 +6119,17 @@ const frontier=horizon?(()=>{
 
 
  // Mainland chapter order derives from the same journal flags as the island.
- const chaptersSouth=['第五章 · 空船靠岸','第六章 · 逆风邮路','第七章 · 天镜之下','尾声 · 门外的人'];
+ const chaptersSouth=['第五章 · 空船靠岸','第六章 · 逆风邮路','第七章 · 天镜之下','尾声 · 门外的人',
+  '第八章 · 明年的邮戳','第九章 · 从未拆开的信','第十章 · 过桥去找你'];
  site('ferry','folk','渡船 · 去往晞盐海湾',-3.62,15.86,{dye:3});
  const shoreErrands=[
   ['我爹说船底的盐是甜的，我一直以为他在哄我。','盐里有半颗麦芽糖。他从前每次回港，都把糖藏在缆绳缝里。'],
   ['师妹听不见铃声，我想给她做一只看得见声音的铃。','原来晚霞也分七层。用七色琉璃做铃舌，她转动手腕，就能看见一整片晚霞。'],
-  ['我照着天上的星座织了一条鱼，它却一直倒着游。','倒过来看，鱼在往海里跳。教我织布的人，一定是坐在湖边想家了。']
+  ['我照着天上的星座织了一条鱼，它却一直倒着游。','倒过来看，鱼在往海里跳。教我织布的人，一定是坐在湖边想家了。'],
+  ['我家晒的纸，左下角总留一小块白。想知道那是为什么吗？','木牌上刻着「拇指放这里」。奶奶眼睛不好，摸到这块白，就知道信纸哪面朝上了。'],
+  ['师父问，渡船上哪盏灯最早亮？我数了十七回都不对。','原来是朝西那扇窗里的落日。明天我也给船装一扇窗。'],
+  ['我替人补瓷器二十年，却分不清徒弟们做的碗。','这个是小陆的。他每回都多按一下，给喝热汤的人留个搭手的地方。'],
+  ['一艘船在岸上放久了，帆会忘记风的方向吗？','白帆往北，一年里第一次。替我拿一下针线，今天要把船名绣到迎风那一面。']
  ];
  const crossing=[
   ['dock',0,'码头守望人 · 沅七',1,56,'沅七','你是来认领那条船的？它每年都回这里一次。船里一共十二双湿鞋，只有一双的鞋尖朝着岸。','那双最小的鞋是我的。船上的人把我送上岸，叫我去晾干每一封信。我晾了二十年，终于有一封显了字。',null,1],
@@ -5813,8 +6143,29 @@ const frontier=horizon?(()=>{
   ['scribe',2,'抄信人 · 晚汐',0,144,'晚汐','我记得有个小女孩把月亮画在我手上。可这二十年里，每天都有十二个声音叫我母亲。我不知道哪个梦是自己的。','阿棠把手递过去。一笔，两笔。晚汐忽然笑了。「你小时候总把月亮画反。今天也一样。」',null,3],
   ['threshold',3,'风笺港的家书',-4,7,'阿棠','我练了二十年的开场白，一句也没用上。','门外响起敲门声。这一次，阿棠没有等到第四下。',null]
  ];
- crossing.forEach(([id,,name,x,z,,,,seq,dye])=>site(id,dye?'folk':seq?'seal':'relic',name,x,z,{seq,dye,south:true}));
- function nextSouth(){return crossing.find(([id])=>!s.done[id])}
+ // The route shares the south-coast quest dispatcher. Store only stable ids,
+ // two choices and the activated beacons, never indices into the story array.
+ const tomorrow=[
+  ['waybill',4,'柜台上的空邮袋',-1,9,'绯梨','今天轮到我收最后一袋信。袋里只掉出来一张收条，上面盖着明年的邮戳。','收件人是我。地址写着「灯穗泽，桥还在的时候」。我小时候住过那里。那座桥，年年春汛都要重修。'],
+  ['fibre',4,'抄纸人 · 荻生',3,165,'荻生','你一过坡我就认出了那对发结。绯梨，替我摸摸这张收条。纸里有什么？','是芦穗。只有旧水槽才抄得出这种纸。来，像从前一样，鼓起风、滤掉草屑，再举起来透光看。',null,2],
+  ['screen',4,'旧坊的抄纸帘',-10,171,'绯梨','流风把纸吹平，森息分开芦穗，最后借辉光找水印。','纸背浮出一行歪歪扭扭的字。「明年再来接我。」右下角还粘着一枚干米粒。那是我八岁时用来封信的浆糊。','120'],
+  ['stamp',4,'桥头双面邮戳',6,177,'琥桃','两枚印，刻的都是同一个日期。一枚的字朝左，一枚朝右。压一遍，才知道当年谁改了年份。','收条上「明年」两字朝向你，笔画可以直接读。哪枚戳盖过这张纸？'],
+  ['boatman',5,'修桥人 · 檐叔',-4,189,'檐叔','每年涨水之前，都有一张收条从山上漂下来，说明年有人来接。我们拆下桥板等船，等到水退，再把桥铺回去。','你看这块木头，背面全是小脚印。当年的孩子快跟我一样老了。到西边找找旧桥墩，你那一块也还在。',null,4],
+  ['plank',5,'桥墩下的刻度',-13,199,'青芒','先用森息拨开苔藓，再点亮木纹，让流风吹走木屑。','最长的一行刻痕停在第九年。最后一个脚印旁边，绯梨刻着「不等了」。那一年，她离开泽地，去做了邮差。','201'],
+  ['kilner',5,'窑师 · 初九',3,213,'初九','我把你寄的第一封信烧进了瓷片。那年船没来，收信的人求我把年份拨慢一天。瓷轮上没有「一天」，只有「一年」。','后来我搬了家，轮子却还在替大家续约。要停掉它，得先从窑里取出原信。取出来，封泥就会碎。',null,3],
+  ['seam',5,'听潮窑的封泥',12,221,'绯梨','封口上留着一个比我拇指还小的指印。要是把它弄坏了，世上就只剩那台机器记得我的手有多小。','你替我拿一会儿吧。信我要拆，但在那之前，我想留下一样东西。'],
+  ['saucer',6,'引潮瓷盘',-8,228,'汐音','把信平放在盘里。先照亮背面的釉，借风让它冷下来，再用森息沿裂缝托住纸。','原信终于展开。「明年再来接我。我也长大一点了。要是你还没来，我就过桥去找你。」每年寄来的收条，都少了后半句。','012'],
+  ['tidewheel',6,'岁轮的锁扣',0,239,'霁舟','先用森息稳住底座，流风转动锁扣，两次辉光照准同一道刻痕。轮子会把试图停下它的人当成洪水。','潮声止住了。轮轴底下压着一只空信封，收件人那栏写着「八岁的绯梨」。','2100'],
+  ['carrier',6,'送信人 · 迟禾',2,248,'迟禾','我没等到你寄来的下半封信。每年我都停在对岸，以为你还想等一年。我这个当姐姐的，竟没想过自己往前走两步。','绯梨把一只发结解下来，系在姐姐的邮袋上。「今天我已经走过来了。往后的信，我们怎么送？」',null,1],
+  ['outbox',6,'白帆台的第一封回信',-2,254,'绯梨','姐姐把邮袋倒在台上，里面还有整整一村人的收条。明天清早，他们会第一次等不到那句「再等一年」。','一条路要点亮河面，让大家自己划船来。另一条路要把白帆拆成纸鸢，把每封原信送回写信人的手中。你选哪一条？']
+ ];
+ const coastStory=[...crossing,...tomorrow];
+ const passageById=new Map(coastStory.map(row=>[row[0],row]));
+ coastStory.forEach(([id,chapter,name,x,z,,,,seq,dye])=>{
+  const art=chapter>=4&&!dye?id:null;
+  site(id,dye?'folk':seq?'seal':'relic',name,x,z,{seq,dye,south:true,chapter,art})
+ });
+ function nextSouth(){return coastStory.find(([id])=>!s.done[id])}
  function passageText(row){
   const [id,,,,,,a,b]=row;
   let first=a,last=b;
@@ -5825,39 +6176,77 @@ const frontier=horizon?(()=>{
    first=a+(s.answer===1?'晚汐留在山上，一天写一封信。今天邮差把第一封送到了。信里只有一张画反的月亮。':'晚汐坐船回来了。她把十一把钥匙分给同行的家人，最后那一把，却怎么也打不开家门。');
    last=(s.bell===1?'窗檐下挂着从山上带回的旧铃。':'孩子们从驿站捎来一整袋手绘的路标。')+(s.answer===1?'阿棠翻过信纸，画了另一弯月牙。两张纸对上，正好是一轮满月。':b)
   }
+  if(id==='waybill')first=(s.answer===1?'晚汐从塔上寄来一摞退信。':'晚汐回港时带下来的旧邮袋终于拆封了。')+a;
+  if(id==='boatman')first=(s.bell===1?'我认得这只铃，船头曾经也有一只。':'驿站那只铃又响了，旅人过桥啦。')+a;
+  if(id==='stamp'&&s.done.stamp)last+='　绯梨把反刻的那枚戳按在纸边。印面一模一样，戳柄上刻着「听潮窑」。';
+  if(id==='seam'&&s.keepsake)last+=s.keepsake===1?'　琥桃用软蜡拓下指印。':'　青芒将封泥缝进小布囊。';
+  if(id==='carrier')last=(s.keepsake===1?'两枚指印并排印在软蜡上，迟禾那一枚还大一点。':'迟禾轻轻摇了摇布囊。碎泥在里面响，像下着很小的雨。')+b;
+  if(id==='outbox'&&s.dispatch)last+=s.dispatch===1?'　今夜点灯。':'　今夜放鸢。';
   return [first,last]
  }
- function crossingLog(){
-  panel('彼岸篇 · 十二双鞋','风笺港南侧有渡船。抵达后可以用地图上的回帆埠往返。');
-  for(const row of crossing){
+ function coastBooks(){
+  button('彼岸篇 · 十二双鞋',()=>crossingLog());
+  button('南境篇 · 明年的邮戳',()=>crossingLog(true))
+ }
+ function crossingLog(southern=false){
+  if(southern)panel('南境篇 · 明年的邮戳','读完风笺港的家书后，去港口柜台拾取收条。极星台向南的路一直通到海边。');
+  else panel('彼岸篇 · 十二双鞋','风笺港南侧有渡船。抵达后可以用地图上的回帆埠往返。');
+  for(const row of southern?tomorrow:crossing){
    const [id,ch,name]=row,complete=s.done[id];
    button((complete?'◆ ':'○ ')+chaptersSouth[ch].split(' · ')[0]+'　'+name,()=>{
     if(!complete){guideTo(id,true);return}
-    const [a,b]=passageText(row);panel(name,row[5]+'　/　'+a);paragraph(b);button('返回彼岸篇',crossingLog)
-   },!complete&&nextStory()?.id!==id,'mission')
+    const [a,b]=passageText(row);panel(name,row[5]+'　/　'+a);paragraph(b);button('返回手记',()=>crossingLog(southern))
+   },!complete&&(!!s.fight||nextStory()?.id!==id),'mission')
   }
-  if(s.done.threshold)button('回顾彼岸结局',shoreEnding);
+  if(southern){if(s.done.outbox)button('回顾南境结局',southEnding)}
+  else if(s.done.threshold)button('回顾彼岸结局',shoreEnding);
   button('返回日志',logbook)
  }
  function shoreEnding(){
   const [a,b]=passageText(crossing.at(-1));
   panel(s.answer===1?'彼岸终幕 · 纸上的满月':'彼岸终幕 · 敲门三次',a);
   paragraph(b);paragraph(s.answer===1?'极星台的镜环仍在为各岛投递家书。':'回帆埠挂起迎船的灯，每盏灯都写着一个人的名字。');
-  button('继续漫游',closePanel,false,'primary');button('彼岸手记',crossingLog)
+  button('继续漫游',closePanel,false,'primary');button('彼岸手记',()=>crossingLog());
+  if(!s.done.waybill)button('开启第八章 · 去取空邮袋',()=>guideTo('waybill',true))
+ }
+ function southEnding(){
+  const lights=s.dispatch===1;
+  panel(lights?'南境终幕 · 今夜有船':'南境终幕 · 满天回信',lights?
+   '河上亮起第一盏渡灯。第二盏从对岸慢慢靠近。等两盏灯挨到一起，檐叔才发现，两头的船都是空的。人早就走上了桥。':
+   '天亮之前，一百多只白纸鸢落在窗台。抄纸坊最先开门。荻生把自己那封信读了两遍，然后挽起袖子，去做明年第一批没有日期的纸。');
+  paragraph(s.keepsake===1?'绯梨把两枚指印按在了新航簿的第一页。':'绯梨把装着碎封泥的布囊挂上桥头，风过时就听得到雨声。');
+  paragraph('「今天是几号？」迟禾问。绯梨蘸饱墨水，认认真真写下了今天的日期。');
+  button('继续漫游',closePanel,false,'primary');
+  button('回雁足渡看'+(lights?'渡灯':'纸鸢'),()=>warp('b19'),!!s.fight);
+  button('南境手记',()=>crossingLog(true))
  }
  function visitSouth(p){
-  const row=crossing.find(([id])=>id===p.id),id=p.id;
-  if(s.done[id]){crossingLog();return}
+  const row=passageById.get(p.id),id=p.id;
+  if(s.done[id]){crossingLog(p.chapter>=4);return}
   if(nextStory()!==p){toast('先去'+(nextStory()?.name||'风笺港')+' · 日志可引路');return}
   const title=chaptersSouth[row[1]],who=row[5],[a,b]=passageText(row);
   function finish(){
+   const rest={waybill:'b17',fibre:'b18',boatman:'b19',kilner:'b20',carrier:'b21'}[id];
+   if(rest&&!s.done[rest])award(byId.get(rest));
    award(p,3);closePanel();
-   if(id==='threshold')shoreEnding()
+   if(id==='threshold')shoreEnding();
+   if(id==='waybill'){
+    talk('收条背面的路','极星台的信标已点亮。穿过镜环，沿山道往南下到灯穗泽。','去极星台',()=>guideTo('fibre',true))
+   }
+   if(id==='outbox')southEnding()
   }
   sceneText(title,who,a,p);
   button('听下去',()=>{
    sceneText(title,id==='scribe'?'阿棠':who,b,p);
-   if(id==='smith'||id==='scribe'){
+   if(id==='stamp'){
+    button('试盖正刻的邮戳',function(){
+     this.disabled=true;paragraph('一揭开纸，两个字都反了。把纸翻过来，才读得出「明年」。')
+    });
+    button('试盖反刻的邮戳',()=>{sceneText(title,'绯梨','字迹合上了！看，戳柄上刻着「听潮窑」。先过桥，问檐叔这些年收到过几张。',p);button('收好邮戳',finish,false,'primary')})
+   }else if(id==='seam'||id==='outbox'){
+    const opts=id==='seam'?['用软蜡拓下指印','将封泥装进布囊']:['点亮渡灯 · 相约来岸','放飞纸鸢 · 逐户送达'];
+    for(const [i,n] of opts.entries())button(n,()=>{s[id==='seam'?'keepsake':'dispatch']=i+1;finish()})
+   }else if(id==='smith'||id==='scribe'){
     const labels=id==='smith'?['带铜铃上山','把铃留在驿站']:['留在塔上寄回家书','一起乘船回家'];
     labels.forEach((label,i)=>button(label,()=>{s[id==='smith'?'bell':'answer']=i+1;finish()}))
    }else if(id==='rubbing'){
