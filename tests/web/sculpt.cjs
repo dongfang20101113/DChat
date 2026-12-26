@@ -43,8 +43,25 @@ const key='dchat.horizon.v1',out=process.env.TIDES_SHOTS;
  }finally{await p.keyboard.up('s')}
  await wait(1350);
  await press('p');await p.waitForSelector('#snapshot');
+ const lens=p.locator('#portraitLens');
+ const distance=(await read()).zoom;
+ await lens.click();await wait(760);
+ assert.equal(await lens.getAttribute('aria-pressed'),'true');
+ await shot('portrait');
+ await p.mouse.move(454,272);await p.mouse.wheel(0,240);await wait(450);
+ await lens.click();
+ assert.equal(await lens.getAttribute('aria-pressed'),'false');
+ await lens.click();await wait(760);
  const download=p.waitForEvent('download');await p.click('#snapshot');
  const photo=await download;assert.equal(await photo.failure(),null);
  assert.match(photo.suggestedFilename(),/\.png$/i);
  await press('Escape');await p.waitForSelector('#snapshot',{state:'detached'});
- assert.deepEqual(errors,[]);console.log('PASS portraits, team switching, jump and photo export')}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})
+ assert.equal(await lens.count(),0);
+ await wait(950);assert.equal((await read()).zoom,distance);
+ await p.setViewportSize({width:375,height:760});await press('p');
+ assert.equal(await lens.getAttribute('aria-pressed'),'false');
+ await lens.click();await wait(740);await shot('portrait-mobile');
+ const a=await lens.boundingBox(),bSave=await p.locator('#snapshot').boundingBox();
+ assert.ok(a.y+a.height<bSave.y);
+ await p.click('#returnPhoto');assert.equal(await lens.count(),0);
+ assert.deepEqual(errors,[]);console.log('PASS portraits, team switching, jump, close-ups and photo export')}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})
