@@ -6,7 +6,7 @@ const {pathToFileURL}=require('node:url');
 
 function inspectScene(){
  const check=(ok,label)=>{if(!ok)throw Error(label)};
- const stats={boots:0,grip:0,caves:0,camera:0};
+ const stats={boots:0,grip:0,caves:0,camera:0,north:0,outer:0};
  function place(x,z){
   pos.set(x,floorAt(x,z),z);
   velocity.set(0,0,0);walk.set(0,0,0);game.sprint=game.cast=game.run=0;
@@ -78,8 +78,80 @@ function inspectScene(){
   check(active?.id==='c'+i&&dist(pos,actors.get('c'+i).position)>.8,'cave '+i);
   stats.caves++
  }
+ // The north pass must stay above the previous shoreline.
+ for(let z=-114;z>=-211;z--){
+  const x=road(z);
+  place(x,z);
+  check(pos.y>.44&&Math.hypot(pos.x-x,pos.z-z)<.5,'north road '+z)
+ }
+ // Check the new headlands outside the old shoreline as well as the forest.
+ const outerSite=p=>p.kind==='chest'&&Number(p.id.slice(1))>=65||
+  p.kind==='view'&&Number(p.id.slice(1))>=20;
+ // Flood the ground mesh from one starting point on each side of the ferry.
+ // Ignore props here. Interaction and solid-body checks run separately below.
+ const connected=new Set(),queue=[];
+ function join(x,z,y){
+  if(Math.abs(x)>westEast||z<northLimit||z>southLimit)return;
+  const key=x*pathStride+z;
+  if(connected.has(key))return;
+  const h=floorAt(x,z);
+  if(h<=.02||Math.abs(y-h)>1.1)return;
+  connected.add(key);queue.push([x,z,h])
+ }
+ for(const z of [6,62])join(0,z,floorAt(0,z));
+ for(let i=0;i<queue.length;i++){
+  const [x,z,h]=queue[i];
+  join(x+1,z,h);join(x-1,z,h);join(x,z+1,h);join(x,z-1,h)
+ }
+ for(const p of points.filter(p=>p.zone===8||outerSite(p))){
+  check(connected.has(Math.round(p.x)*pathStride+Math.round(p.z)),'isolated site '+p.id);
+  place(p.x,p.z);
+  check(pos.y>.25&&dist(pos,p)<1.7,'site '+p.id);
+  check(!obstacles.some(o=>pos.y<o.top&&!(pos.y+bodyHeight<=o.bottom)&&
+   gapSq(p.x,p.z,o)<(bodyRadius+o.r)**2),'site in scenery '+p.id);
+  if(p.kind==='beacon'){
+   place(p.x,p.z+1.2);
+   check(pos.y>.45&&dist(pos,p)<1.7,'north landing '+p.id)
+  }
+  if(p.zone===8)stats.north++;
+  else stats.outer++
+ }
+ check(stats.north>=26&&stats.outer>=14,'missing forest or headland sites');
+ // The low camera on the west bank should see the player's boots.
+ place(-.66,-161);s.zoom=open.zoom=open.distance=4.89;
+ game.viewTilt=tilt=.12;yaw=game.viewYaw=-1.43;
+ cameraStep(1/60);
+ const ray=vec().subVectors(camera.position,pos);
+ for(let i=1;i<40;i++){
+  const k=i/40;
+  check(pos.y+ray.y*k+.12*(1-k)>=floorAt(pos.x+ray.x*k,pos.z+ray.z*k),'lake sightline')
+ }
+ // A trail marker in front of the avatar fades, then reappears beside it.
+ place(1.61,-199);s.zoom=open.zoom=open.distance=7;
+ game.viewTilt=tilt=0;yaw=game.viewYaw=0;
+ open.guide.visible=true;
+ open.guide.position.copy(pos).add(vec(0,1.55,3));
+ cameraStep(1/60);check(open.guide.material.opacity<.01,'marker obscures hero');
+ open.guide.position.x+=2;
+ cameraStep(1/60);check(open.guide.material.opacity>.99,'marker remains faded');
+ open.guide.visible=false;s.zoom=open.zoom=7.8;
+ const headland=byId.get('v21');
+ place(headland.x,headland.z);persist();
+ const restored=loadWorld();
+ check(restored.x< -47&&dist(restored,pos)<.01,'headland save outside old map');
+ // Foliage colours and elevation should blend across the old region cuts.
+ for(const [,,z] of bands){
+  if(z===33)continue; // ocean crossing
+  for(let x=-60;x<=60;x+=4){
+   const tint=offset=>mixed(new T.Color(),botanics,latitude(x,z+offset));
+   const a=tint(.01),b=tint(-.01);
+   check(Math.hypot(a.r-b.r,a.g-b.g,a.b-b.b)<.01,'abrupt biome at '+[x,z]);
+   check(Math.abs(height(x,z+.01)-height(x,z-.01))<.2,'terrain seam at '+[x,z])
+  }
+ }
  for(const [x,z] of [[-4.36,3.6],[-4.36,3],[0,-19],[7,.37],[1.036,181],[-3.104,11],[-4.12,15.86],
-   [8,-94.708],[-24,-16.16],[5.6,180.44],[-15,12.1],[0,6],[-1.036,187],[-9,102.49],[-24,69]]){
+   [8,-94.708],[-24,-16.16],[5.6,180.44],[-15,12.1],[0,6],[-1.036,187],[-9,102.49],[-24,69],
+   [-3,-130],[-17,-161],[7,-145],[-5,-186],[0,-191],[0,-205],[-10,-34],[-4,-107]]){
   place(x,z);
   for(const t of [-.22,.35,.97])for(let i=0;i<48;i++){
    game.viewTilt=tilt=t;yaw=game.viewYaw=i*turn/48;cameraStep(1/60);
