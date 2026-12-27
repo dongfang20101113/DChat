@@ -29,6 +29,24 @@ const key='dchat.horizon.v1',out=process.env.TIDES_SHOTS;
   assert.match(await line.innerText(),expected);
   await line.click();await click('继续旅程');await wait(375);
  };
+ // Sample the unmodified game canvas in the same animation frame as the draw.
+ // A healthy WebGL context can still present an empty frame after a target resize.
+ async function checkFrame(label){
+  const stats=await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>{
+   const src=document.querySelector('#sea'),gl=src.getContext('webgl2');
+   const sample=document.createElement('canvas');sample.width=48;sample.height=27;
+   const ctx=sample.getContext('2d');ctx.drawImage(src,0,0,48,27);
+   const rgb=ctx.getImageData(0,0,48,27).data;
+   const light=[];
+   for(let i=0;i<rgb.length;i+=4)light.push((rgb[i]+2*rgb[i+1]+rgb[i+2])/4);
+   light.sort((a,b)=>a-b);
+   resolve({error:gl.getError(),lost:gl.isContextLost(),size:[src.width,src.height],
+    range:light[Math.floor(light.length*.97)]-light[Math.floor(light.length*.03)]})
+  })));
+  console.log(label,stats);
+  assert.equal(stats.error,0);assert.equal(stats.lost,false);
+  assert.ok(stats.range>12,label+' has no visible contrast');return stats
+ }
  async function benchmark(name){
   await wait(860);
   const result=await p.evaluate(()=>new Promise(resolve=>{
@@ -44,7 +62,7 @@ const key='dchat.horizon.v1',out=process.env.TIDES_SHOTS;
    }
    requestAnimationFrame(frame)
   }));
-  console.log(name,result);assert.equal(result.lost,false);await shot(name)
+  console.log(name,result);assert.equal(result.lost,false);await checkFrame(name);await shot(name)
  }
  // Reproduce the browser delivering pointerlockchange before Escape.
  await p.mouse.click(811,450);await p.waitForFunction(()=>!!document.pointerLockElement);
@@ -61,13 +79,25 @@ const key='dchat.horizon.v1',out=process.env.TIDES_SHOTS;
  await at(-1,18,14,0,{quality:2,rays:true});
  await benchmark('coast-on');
  await mode(/· 开$/);assert.equal((await read()).rays,null);
- await press('Escape');await click(/^低$/);await click('继续旅程');await wait(400);
+ await press('Escape');await click(/^低$/);
+ assert.match(await p.innerText('#outcome'),/基础光照/);
+ await click('继续旅程');await wait(400);await checkFrame('low');
  await mode(/自动（关）/);assert.equal((await read()).rays,true);
  await p.reload();await p.waitForSelector('#rose');await wait(700);
  assert.equal((await read()).rays,true);
  await mode(/· 开$/);assert.equal((await read()).rays,false);
  await mode(/· 关$/);assert.equal((await read()).rays,null);
- await at(0,5,90,0,{quality:3,rays:true,unit:1});await wait(2400);await shot('rain');
+ const hdr=await p.evaluate(()=>!!document.querySelector('#sea').getContext('webgl2').getExtension('EXT_color_buffer_float'));
+ await press('Escape');await click(/^极高$/);
+ assert.match(await p.innerText('#outcome'),hdr?/HDR 光照/:/基础光照/);
+ await click('继续旅程');await wait(500);assert.equal((await read()).quality,3);
+ const wide=await checkFrame('ultra');
+ await p.setViewportSize({width:375,height:740});await wait(500);
+ const small=await checkFrame('portrait');
+ assert.ok(small.size[0]<small.size[1]&&small.size[0]<wide.size[0]);
+ await p.setViewportSize({width:1920,height:1080});await wait(500);
+ assert.deepEqual((await checkFrame('restored')).size,wide.size);
+ await at(0,5,90,0,{quality:3,rays:true,unit:1});await wait(1800);await benchmark('rain');
  await at(-5,-95,9,1.32,{quality:2,rays:true});await benchmark('grove');
  await at(0,130,203,Math.PI,{quality:2,rays:true,party:5});await shot('plateau');
  for(let i=1;i<=5;i++){await press(String(i));await wait(225);assert.equal(await p.innerText('.selected kbd'),String(i))}
