@@ -2110,50 +2110,25 @@ void ServeConnection(dchat::sock::Handle handle) {
         const auto begin = at + name.size() + 3;
         return Trim(request.substr(begin,request.find("\r\n",begin)-begin));
     };
-    const bool beyond_horizon = route == "/horizon" || route == "/horizon.html";
-    const bool tidal_game = beyond_horizon || route == "/tides" || route == "/tides.html";
-    if (tidal_game || route == "/glimmer" || route == "/glimmer.html") {
+    // Preserve old bookmarks and offline downloads on the same origin. The
+    // independently published game owns /apps/glimmer at the HTTPS frontend.
+    static constexpr struct { const char* legacy; const char* target; } appAliases[] = {
+        {"/horizon",      "/apps/glimmer"},
+        {"/horizon.html", "/apps/glimmer/horizon.html"},
+        {"/tides",        "/apps/glimmer/tides"},
+        {"/tides.html",   "/apps/glimmer/tides.html"},
+        {"/glimmer",      "/apps/glimmer/island"},
+        {"/glimmer.html", "/apps/glimmer/island.html"},
+    };
+    for (const auto& alias : appAliases) {
+        if (route != alias.legacy) continue;
         if (method != "GET" && method != "HEAD") {
-            reply("405 Method Not Allowed","text/plain","Method not allowed");
+            reply("405 Method Not Allowed", "text/plain", "Method not allowed");
         } else {
-            // The same self-contained file is playable online and downloadable.
-            // Only the trusted, compiled-in campaign needs a real origin for local saves.
-            const std::string_view doc = tidal_game ? dchat::web::tides_index_html : dchat::web::glimmer_index_html;
-            // Pin the scripts of the immutable first-party document, never uploaded HTML.
-            static const std::string tides_scripts = []() -> std::string {
-                std::string_view page = dchat::web::tides_index_html;
-                std::string hashes;
-                for (;;) {
-                    const auto start = page.find("<script>");
-                    if (start == std::string_view::npos) break;
-                    page.remove_prefix(start + 8);
-                    const auto end = page.find("</script>");
-                    std::vector<unsigned char> digest;
-                    if (end == std::string_view::npos ||
-                        !dchat::BackendSha256(reinterpret_cast<const unsigned char*>(page.data()), end, &digest))
-                        return "'none'";
-                    hashes += "'sha256-" + dchat::Base64Encode(digest.data(), digest.size()) + "' ";
-                    page.remove_prefix(end + 9);
-                }
-                return hashes.empty() ? "'none'" : hashes;
-            }();
-            const std::string policy = tidal_game
-                ? "default-src 'none'; script-src " + tides_scripts + "; "
-                : "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; ";
-            const std::string disposition = route == "/horizon.html"
-                ? "Content-Disposition: attachment; filename=\"Glimmer-Horizon.html\"\r\n"
-                : route == "/tides.html"
-                ? "Content-Disposition: attachment; filename=\"Glimmer-Tides.html\"\r\n"
-                : route == "/glimmer.html" ? "Content-Disposition: attachment; filename=\"Glimmer-Island.html\"\r\n" : "";
-            const std::string head="HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
-                "Cache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\n"
-                "Referrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n"
-                "Content-Security-Policy: " + policy +
-                "style-src 'unsafe-inline'; img-src data:; "
-                "connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n"
-                +disposition+"Content-Length: "+std::to_string(doc.size())+"\r\nConnection: close\r\n\r\n";
-            SendAll(handle,head.data(),head.size());
-            if (method=="GET") SendAll(handle,doc.data(),doc.size());
+            const std::string head = std::string("HTTP/1.1 302 Found\r\nLocation: ") + alias.target +
+                "\r\nContent-Length: 0\r\nCache-Control: no-store\r\n"
+                "Referrer-Policy: no-referrer\r\nConnection: close\r\n\r\n";
+            SendAll(handle, head.data(), head.size());
         }
         dchat::sock::Close(handle);
         return;

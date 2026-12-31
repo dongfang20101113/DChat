@@ -67,6 +67,20 @@ def main(binary):
 
             for path in ("/", "/index.html", "/chat", "/room/test", "/room/test/settings", "/download", "/bot"):
                 assert request(port, path)[0] == 200, path
+            status, _, plaza = request(port, "/apps")
+            assert status == 200
+            for old, new in (("horizon", ""), ("tides", "/tides"), ("glimmer", "/island")):
+                entry = "/apps/glimmer" + new
+                assert f'href="{entry}"'.encode() in plaza
+                assert f'href="/{old}"'.encode() not in plaza
+                for suffix, dest in (("", entry), (".html", "/apps/glimmer" + (new or "/horizon") + ".html")):
+                    url = "/" + old + suffix
+                    for method in ("GET", "HEAD"):
+                        status, fields, body = request(port, url + "?old=1", method)
+                        assert status == 302 and fields["Location"] == dest and not body, url
+                        assert "Set-Cookie" not in fields
+                    assert request(port, url, "POST")[0] == 405
+            assert request(port, "/horizon/other")[0] == 404
             home = request(port, "/")[2]
             assert b'data-star="false"' in home
             assert request(port, "/github/star/start", "POST")[0] == 404

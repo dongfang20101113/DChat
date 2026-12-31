@@ -12,6 +12,12 @@ ctest --test-dir build-linux --output-on-failure
 
 共享资源由 `cmake/EmbedWebAssets.cmake` 在配置阶段读入并生成 `web_assets.h`。改动 `web/` 下的资源后重新运行构建；CMake 会检测文件变化并重新配置。`tests/web/check-ui.js` 只在构建机找到 Node.js 时注册为 CTest 测试；Python 3 可运行独立路由冒烟测试。生产机不需要 Node.js 或 Python 3。
 
+## 独立应用
+
+`tools/nginx-dchat-ip.conf` 在域名和 IP 的两个 HTTPS 站点中加载 `/etc/nginx/dchat-apps-enabled/*.conf`。每个文件由管理员安装，只为审核过的静态应用注册固定地址。禁止将用户上传目录挂到这里。聊天上传的 HTML 仍然由原有的沙箱加载。
+
+[微光岛发布说明](https://github.com/dongfang20101113/Glimmer-Isle#托管与存档) 说明如何构建和安装独立的 `/apps/glimmer`，部署后仅需检查并重载 Nginx。游戏入口、三个下载和存档功能应在同一 HTTPS 来源上验证。单独运行 webd 只提供广场和旧路径的相对跳转。没有安装游戏时，聊天和用户上传的小程序仍可使用。
+
 ## 生产拓扑
 
 公网应使用有效 HTTPS/WSS 反向代理，再转发到仅监听回环地址的网关。浏览器到网关之间会传输登录密码和聊天内容；直接开放 HTTP 不适合作为生产登录入口。代理须保留原始 `Host`，并正确代理 `/ws` 的 Upgrade 请求。不要根据未经配置为可信的 `X-Forwarded-*` 头推断安全连接。
